@@ -289,26 +289,28 @@
       .map-overview .map-pin.selected {
         scale: 1;
       }
-      /* Right: Google's place card, opened from a pin or timeline row */
+      /* Google's own "Keyboard shortcuts" button: the shortcuts work, the page doesn't list them. */
+      .gm-style button[aria-label="Keyboard shortcuts"],
+      .gm-style .gm-style-cc:has(button[aria-label="Keyboard shortcuts"]) {
+        display: none !important;
+      }
+      /* Right: the place card, opened from a pin or timeline row */
       #place[hidden] {
-        display: flex;
-        position: fixed;
-        inset: 0 0 0 auto;
-        visibility: hidden;
-        pointer-events: none;
+        display: none;
       }
       #place-bar {
         position: absolute;
-        top: 4px;
-        right: 4px;
+        top: 10px;
+        right: 10px;
         z-index: 1;
       }
       #place-close {
-        width: 40px;
-        height: 40px;
+        width: 36px;
+        height: 36px;
         border: 0;
         border-radius: 50%;
-        background: #fff;
+        background: rgba(255, 255, 255, 0.92);
+        box-shadow: 0 1px 2px rgba(60, 64, 67, 0.3);
         display: grid;
         place-items: center;
         padding: 0;
@@ -324,33 +326,184 @@
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior-y: contain;
-        padding-top: 8px;
       }
-      gmp-place-details {
+      .place-status {
+        padding: 64px 24px 24px;
+        color: var(--muted);
+      }
+      .place-photos {
+        display: grid;
+        gap: 3px;
+        height: 240px;
+      }
+      .place-photos.n2 {
+        grid-template-columns: 2fr 1fr;
+      }
+      .place-photos.n3 {
+        grid-template-columns: 2fr 1fr;
+        grid-template-rows: 1fr 1fr;
+      }
+      .place-photos.n3 .place-photo:first-child {
+        grid-row: span 2;
+      }
+      .place-photo {
         border: 0;
-        border-radius: 0;
+        padding: 0;
+        background: #e8eaed center / cover no-repeat;
+        cursor: zoom-in;
       }
-      .place-card-ready:not(.place-card-inactive) {
-        /* The Google widget renders its 50px header inside a closed shadow root. */
-        --place-header-height: 50px;
+      .place-head {
+        padding: 16px 20px 0;
+      }
+      .place-head h2 {
+        margin: 0;
+        font: 500 22px/28px var(--sans);
+      }
+      .place-sub,
+      .muted {
+        color: var(--muted);
+      }
+      .place-facts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        padding: 12px 20px;
+      }
+      .place-facts:empty {
+        display: none;
+      }
+      .place-fact {
+        background: var(--hover);
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .place-fact small {
         display: block;
-        margin-top: calc(-1 * var(--place-header-height));
-        clip-path: inset(var(--place-header-height) 0 0);
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 16px;
       }
-      .place-card-inactive {
-        position: fixed;
-        inset: 0 0 auto auto;
-        width: 33.333vw;
-        visibility: hidden;
-        pointer-events: none;
+      .place-fact .open {
+        color: #146c2e;
+        font-weight: 500;
+      }
+      .place-fact .closed {
+        color: #b3261e;
+        font-weight: 500;
+      }
+      .star {
+        color: #e37400;
+        letter-spacing: 1px;
+      }
+      .place-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 0 20px 12px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid #c4c7c5;
+        border-radius: 18px;
+        padding: 6px 14px;
+        font: 500 14px/20px var(--sans);
+        color: var(--blue);
+        fill: currentColor;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .chip:hover {
+        background: #f8fafd;
+      }
+      .chip.fill {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: #fff;
+      }
+      .chip.fill:hover {
+        background: #0842a0;
+      }
+      .place-more {
+        padding: 0 20px 12px;
+        color: var(--muted);
+      }
+      .place-more summary {
+        cursor: pointer;
+        padding: 4px 0;
+      }
+      .place-more p {
+        margin: 8px 0 0;
+      }
+      .place-hours {
+        border-collapse: collapse;
+        margin-top: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      .place-hours td {
+        padding: 2px 16px 2px 0;
+      }
+      .place-hours .today {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .place-reviews {
+        border-top: 1px solid var(--line);
+        padding: 4px 0 16px;
+      }
+      .review {
+        padding: 12px 20px 0;
+        cursor: pointer;
+      }
+      .review b {
+        font: 500 14px/20px var(--sans);
+      }
+      .review p {
+        margin: 4px 0 0;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .review.open p {
+        display: block;
       }
       .authored {
-        padding: 0 24px 24px;
+        padding: 56px 24px 24px;
         line-height: 1.5;
       }
       .authored h2 {
         margin: 0 0 8px;
         font: 400 22px/28px var(--sans);
+      }
+      #lightbox {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: rgba(0, 0, 0, 0.88);
+        cursor: zoom-out;
+      }
+      #lightbox[hidden] {
+        display: none;
+      }
+      #lightbox img {
+        max-width: 92vw;
+        max-height: 88vh;
+        border-radius: 8px;
+      }
+      #lightbox .credit {
+        position: absolute;
+        bottom: 16px;
+        left: 50%;
+        translate: -50%;
+        color: #fff;
+        font-size: 12px;
+        text-decoration: none;
+        opacity: 0.8;
       }
     </style>
   </head>
@@ -371,6 +524,9 @@
       </div>
       <div id="place-body"></div>
     </aside>
+    <div id="lightbox" hidden></div>
+    <!-- The trip: `travel map build` fills it from trip.json, the site from its store. -->
+    <script id="trip-data" type="application/json"></script>
     <script type="module" src="./map.ts"></script>
   </body>
 </html>

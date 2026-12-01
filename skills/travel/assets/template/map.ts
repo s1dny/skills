@@ -1,6 +1,5 @@
 /// <reference types="google.maps" />
-import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
-import data from "./trip.json";
+export {}; // a module: it awaits at the top level
 
 // See references/map.md for every trip.json field.
 type Place = {
@@ -22,6 +21,10 @@ type Item = {
   booking?: "booked" | "to book";
   suggest?: boolean;
   endOfDay?: boolean;
+  /** Where the item falls in its day's plan; worked out from the item when absent. */
+  slot?: "start" | "mid" | "end";
+  /** Keeps a pick attached to this item when items around it are added or removed. */
+  pickKey?: string;
   choice?: string;
   /** Older trips: an `id` target that a suggestion `replaces`, imported as a shared `choice`. */
   id?: string;
@@ -33,8 +36,15 @@ type Item = {
 };
 type DayLocation = { name: string; country: string };
 type Day = { date?: string; title?: string; place: string; country: string; locations?: DayLocation[]; items: Item[] };
-type Trip = { title: string; days: Day[] };
-const trip = data as Trip;
+type Trip = { title: string; subtitle?: string; days: Day[] };
+
+// The page carries the trip: `travel map build` writes it into the file, and the site writes it
+// in when it serves the page, with the trip's API path in data-api. Without one, picks stay in
+// this browser.
+const tripTag = document.getElementById("trip-data")!;
+const trip = JSON.parse(tripTag.textContent!) as Trip;
+const mapsKey = tripTag.dataset.key;
+const api = tripTag.dataset.api;
 
 // Country colours avoid the Gemini blue reserved for AI suggestions.
 const vivid = ["#00acc1", "#fb8c00", "#3949ab", "#d81b60", "#00897b", "#f4b400", "#6d4c41", "#546e7a"];
@@ -70,8 +80,26 @@ const glyphs: Record<string, string> = {
 };
 const moving = new Set(["flight", "train", "ferry", "drive", "walk"]);
 const activityKinds = new Set([
-  "boat", "beach", "hike", "sight", "museum", "mosque", "church", "castle", "view", "park",
-  "village", "market", "food", "cafe", "bar", "bath", "tour", "eclipse", "dive", "stars",
+  "boat",
+  "beach",
+  "hike",
+  "sight",
+  "museum",
+  "mosque",
+  "church",
+  "castle",
+  "view",
+  "park",
+  "village",
+  "market",
+  "food",
+  "cafe",
+  "bar",
+  "bath",
+  "tour",
+  "eclipse",
+  "dive",
+  "stars",
 ]);
 
 const esc = (value = "") =>
@@ -91,11 +119,18 @@ for (const day of trip.days)
 for (const day of trip.days) for (const p of day.locations ?? []) addCountry(p.country);
 const colorOf = (c: string) => vivid[countries.indexOf(c) % vivid.length] ?? vivid[0]!;
 
-// Item keys and the options the user has picked (saved in the browser).
+// Item keys and the options picked: on the site, shared by everyone on the trip; from a file, in
+// this browser.
 const keyOf = new Map<Item, string>();
 const dayOf = new Map<Item, number>();
 const storeKey = `trip:${trip.title}:picked`;
-const picked = new Set<string>(JSON.parse(localStorage.getItem(storeKey) ?? "[]"));
+async function loadPicks(): Promise<string[]> {
+  if (!api) return JSON.parse(localStorage.getItem(storeKey) ?? "[]");
+  const response = await fetch(`${api}/picks`);
+  if (!response.ok) throw new Error(`Loading picks: HTTP ${response.status}`);
+  return ((await response.json()) as { picked: string[] }).picked;
+}
+const picked = new Set<string>(await loadPicks());
 trip.days.forEach((day, dayIndex) => {
   const byId = new Map(day.items.filter((item) => item.id).map((item) => [item.id!, item]));
   for (const item of day.items) {
@@ -106,7 +141,7 @@ trip.days.forEach((day, dayIndex) => {
     const optionalByDefault = item.suggest === undefined && activityKinds.has(item.kind);
     if (optionalByDefault) item.suggest = true;
     const positionKey = `${dayIndex}:${itemIndex}`;
-    const itemKey = optionalByDefault ? `activity:${positionKey}` : positionKey;
+    const itemKey = item.pickKey ?? (optionalByDefault ? `activity:${positionKey}` : positionKey);
     const places = item.places ?? [];
     if (places.length <= 1 || item.from || item.to) {
       keyOf.set(item, itemKey);
@@ -131,49 +166,90 @@ trip.days.forEach((day, dayIndex) => {
       return stop;
     });
   });
-  const selectedChoices = new Map<string, string>();
-  for (const item of day.items) {
-    if (!item.suggest || !item.choice) continue;
-    const itemKey = keyOf.get(item)!;
-    if (!picked.has(itemKey)) continue;
-    const previous = selectedChoices.get(item.choice);
-    if (previous) picked.delete(previous);
-    selectedChoices.set(item.choice, itemKey);
-  }
 });
+/** Keeps one pick per `choice` group: two people can pick in the same group at once. */
+function oneChoiceEach() {
+  for (const day of trip.days) {
+    const selectedChoices = new Map<string, string>();
+    for (const item of day.items) {
+      if (!item.suggest || !item.choice) continue;
+      const itemKey = keyOf.get(item)!;
+      if (!picked.has(itemKey)) continue;
+      const previous = selectedChoices.get(item.choice);
+      if (previous) picked.delete(previous);
+      selectedChoices.set(item.choice, itemKey);
+    }
+  }
+}
+oneChoiceEach();
 const isPicked = (item: Item) => picked.has(keyOf.get(item)!);
 function togglePick(item: Item) {
   const k = keyOf.get(item)!;
-  if (picked.has(k)) picked.delete(k);
+  const add: string[] = [];
+  const remove: string[] = [];
+  if (picked.has(k)) remove.push(k);
   else {
-    picked.add(k);
+    add.push(k);
     // Picking one option of a group unpicks the others.
     if (item.choice)
       for (const other of trip.days[dayOf.get(item)!]!.items)
-        if (other !== item && other.choice === item.choice) picked.delete(keyOf.get(other)!);
+        if (other !== item && other.choice === item.choice && picked.has(keyOf.get(other)!))
+          remove.push(keyOf.get(other)!);
   }
-  localStorage.setItem(storeKey, JSON.stringify([...picked]));
+  for (const r of remove) picked.delete(r);
+  for (const a of add) picked.add(a);
+  refresh();
+  if (!api) return localStorage.setItem(storeKey, JSON.stringify([...picked]));
+  // Only the change is sent, so two people picking on different days never undo each other.
+  fetch(`${api}/picks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ add, remove }),
+  })
+    .then((response) => {
+      if (!response.ok) throw new Error(`Saving picks: HTTP ${response.status}`);
+    })
+    .catch((error: unknown) => {
+      console.error(error);
+      alert("That pick didn’t save. The plan now shows what is saved.");
+      reloadPicks();
+    });
+}
+/** Replaces the picks with the saved ones, after someone else picks or a save fails. */
+function showPicks(keys: string[]) {
+  picked.clear();
+  for (const k of keys) picked.add(k);
+  oneChoiceEach();
   refresh();
 }
+const reloadPicks = () => loadPicks().then(showPicks, (error: unknown) => console.error(error));
 
-// Replaced at build time by `travel map build`.
-const key = process.env.GOOGLE_MAPS_API_KEY;
-if (!key) throw new Error("No Maps key; build with `bun run travel map build <folder>`.");
-setOptions({ key, v: "weekly" });
+// Google's bootstrap loader: the script defines google.maps.importLibrary once it has loaded.
+if (!mapsKey) throw new Error("No Maps key; build with `bun run travel map build <folder>`.");
+const mapsLoaded = new Promise<void>((resolve, reject) => {
+  const callback = "__tripMapsLoaded";
+  (window as unknown as Record<string, () => void>)[callback] = resolve;
+  const script = document.createElement("script");
+  script.src = `https://maps.googleapis.com/maps/api/js?${new URLSearchParams({ key: mapsKey, v: "weekly", loading: "async", callback })}`;
+  script.onerror = () => reject(new Error("The Google Maps JavaScript API couldn’t load."));
+  document.head.append(script);
+});
+await mapsLoaded;
+const importLibrary = google.maps.importLibrary;
 const [
   { Map: GoogleMap, Polyline },
   { AdvancedMarkerElement },
-  ,
+  { Place: GooglePlace },
   { Route },
   { LatLngBounds },
   { spherical },
 ] = await Promise.all([
-  importLibrary("maps"),
-  importLibrary("marker"),
-  importLibrary("places"), // registers <gmp-place-details>
-  importLibrary("routes"),
-  importLibrary("core"),
-  importLibrary("geometry"),
+  importLibrary("maps") as Promise<google.maps.MapsLibrary>,
+  importLibrary("marker") as Promise<google.maps.MarkerLibrary>,
+  importLibrary("places") as Promise<google.maps.PlacesLibrary>,
+  importLibrary("routes") as Promise<google.maps.RoutesLibrary>,
+  importLibrary("core") as Promise<google.maps.CoreLibrary>,
+  importLibrary("geometry") as Promise<google.maps.GeometryLibrary>,
 ]);
 
 const mapElement = document.getElementById("map")!;
@@ -189,180 +265,181 @@ const updateOverview = () => {
 map.addListener("zoom_changed", updateOverview);
 updateOverview();
 
-/* ---------- Right panel: Google's place card ---------- */
+/* ---------- Right panel: the place card ---------- */
+// Built from the place's own data (Places API through the Maps JavaScript API), not Google's
+// card widget, so it can look like the rest of the page.
 const placePanel = document.getElementById("place")!;
 const placeBody = document.getElementById("place-body")!;
 document.getElementById("place-close")!.onclick = () => (placePanel.hidden = true);
-type PlaceCard = {
-  id: string;
-  element: HTMLElement;
-  ready: boolean;
-  reviews?: { section: HTMLElement; ready: boolean };
-};
-const placeCards = new Map<string, PlaceCard>();
-let shownCard: PlaceCard | undefined;
-const placeStatus = document.createElement("div");
-placeStatus.className = "place-status authored";
-placeStatus.setAttribute("role", "status");
-placeStatus.textContent = "Google Maps details couldn’t load.";
-
-function withPlaceCardStyles<T>(createOrMount: () => T): T {
-  const attachShadow = Element.prototype.attachShadow;
-  // The Google widget places its action row inside a closed shadow root.
-  Element.prototype.attachShadow = function (init) {
-    const root = attachShadow.call(this, init);
-    if (this.localName === "gmp-place-details") {
-      queueMicrotask(() => {
-        const style = document.createElement("style");
-        style.textContent = `
-          :host(.place-overview) .basic-info {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            align-items: start;
-            column-gap: 10px;
-            padding: 8px 16px 4px;
-            padding-inline-end: 56px !important;
-          }
-          :host(.place-overview) gmp-internal-place-basic-info {
-            min-width: 0;
-          }
-          :host(.place-overview) .actions-main {
-            margin: 0;
-            padding: 0;
-          }
-          :host(.place-overview) .contacts-section {
-            padding-block: 0;
-          }
-          :host(.place-review-widget) .basic-info,
-          :host(.place-review-widget) .scroll-container > hr:first-of-type {
-            display: none !important;
-          }
-        `;
-        root.append(style);
-      });
-    }
-    return root;
-  };
-  try {
-    return createOrMount();
-  } finally {
-    Element.prototype.attachShadow = attachShadow;
+const placeFields = [
+  "displayName",
+  "primaryTypeDisplayName",
+  "shortFormattedAddress",
+  "formattedAddress",
+  "rating",
+  "userRatingCount",
+  "regularOpeningHours",
+  "utcOffsetMinutes",
+  "websiteURI",
+  "internationalPhoneNumber",
+  "nationalPhoneNumber",
+  "googleMapsURI",
+  "photos",
+  "reviews",
+];
+const placeData = new Map<string, Promise<google.maps.places.Place>>();
+function fetchPlace(id: string) {
+  let request = placeData.get(id);
+  if (!request) {
+    request = new GooglePlace({ id }).fetchFields({ fields: placeFields }).then(({ place }) => place);
+    // A failed fetch is tried again the next time the place opens.
+    request.catch(() => placeData.delete(id));
+    placeData.set(id, request);
   }
+  return request;
+}
+/** The place itself is fetched when its day opens, so its card is ready by the time it's clicked. */
+function preloadPlace(p: Place) {
+  if (p.description || !p.placeId) return;
+  fetchPlace(p.placeId).catch((error: unknown) => console.error("place", p.placeId, error));
 }
 
-function createPlaceCard(id: string): PlaceCard {
-  // Places UI Kit must be built with createElement; innerHTML on the container doesn't load it.
-  const element = withPlaceCardStyles(() => document.createElement("gmp-place-details"));
-  element.classList.add("place-overview");
-  const card: PlaceCard = { id, element, ready: false };
-  const handleError = (event: Event) => {
-    if (placeCards.get(id) === card) {
-      placeCards.delete(id);
-      if (shownCard !== card) {
-        element.remove();
-        card.reviews?.section.remove();
+const two = (n: number) => String(n).padStart(2, "0");
+const clock = (point: google.maps.places.OpeningHoursPoint) => `${two(point.hour)}:${two(point.minute)}`;
+/** Opening hours on one weekday (0 is Sunday), in the place's own time. */
+function hoursOn(hours: google.maps.places.OpeningHours, weekday: number) {
+  const periods = hours.periods.filter((period) => period.open.day === weekday);
+  if (!periods.length) return "Closed";
+  if (periods.length === 1 && !periods[0]!.close) return "Open 24 hours";
+  return periods.map((period) => `${clock(period.open)}–${period.close ? clock(period.close) : "late"}`).join(", ");
+}
+const stars = (rating: number) => "★★★★★".slice(0, Math.round(rating)) + "☆☆☆☆☆".slice(0, 5 - Math.round(rating));
+const compact = (n: number) => new Intl.NumberFormat("en-AU", { notation: "compact" }).format(n);
+const linkIcon = {
+  directions: `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M21.71 11.29 12.7 2.29a1 1 0 0 0-1.41 0l-9 9a1 1 0 0 0 0 1.41l9 9a1 1 0 0 0 1.41 0l9-9a1 1 0 0 0 .01-1.41zM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5z"/></svg>`,
+};
+
+function placeCard(place: google.maps.places.Place, date?: string) {
+  const photos = (place.photos ?? []).slice(0, 3);
+  const weekday = date ? parseDate(date).getUTCDay() : undefined;
+  const hours = place.regularOpeningHours;
+  const hoursLabel = date ? fmt(date, { weekday: "short", day: "numeric", month: "short" }) : "Hours";
+  const hoursNow = hours && weekday !== undefined ? hoursOn(hours, weekday) : undefined;
+  const directions = `https://www.google.com/maps/dir/?${new URLSearchParams({
+    api: "1",
+    destination: place.displayName ?? "",
+    destination_place_id: place.id,
+  })}`;
+  const phone = place.internationalPhoneNumber ?? place.nationalPhoneNumber;
+  const reviews = (place.reviews ?? []).filter((review) => review.text).slice(0, 5);
+  const card = document.createElement("article");
+  card.className = "place-card";
+  card.innerHTML = `
+    ${
+      photos.length
+        ? `<div class="place-photos n${photos.length}">${photos
+            .map(
+              (
+                photo,
+                index,
+              ) => `<button type="button" class="place-photo" data-index="${index}" aria-label="Photo ${index + 1}"
+          style="background-image:url('${esc(photo.getURI({ maxWidth: index ? 400 : 800 }))}')"></button>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+    <header class="place-head">
+      <h2>${esc(place.displayName ?? "")}</h2>
+      <div class="place-sub">${esc([place.primaryTypeDisplayName, place.shortFormattedAddress].filter(Boolean).join(" · "))}</div>
+    </header>
+    <div class="place-facts">
+      ${hours ? `<div class="place-fact"><small>${esc(hoursLabel)}</small><span class="${hoursNow === "Closed" ? "closed" : "open"}">${esc(hoursNow ?? (hours.weekdayDescriptions.length ? "See below" : ""))}</span></div>` : ""}
+      ${place.rating ? `<div class="place-fact"><small>Rating</small><b>${place.rating.toFixed(1)}</b> <span class="star">★</span> <span class="muted">${place.userRatingCount ? compact(place.userRatingCount) : ""}</span></div>` : ""}
+    </div>
+    <div class="place-chips">
+      <a class="chip fill" href="${esc(directions)}" target="_blank" rel="noopener">${linkIcon.directions}Directions</a>
+      ${place.websiteURI ? `<a class="chip" href="${esc(place.websiteURI)}" target="_blank" rel="noopener">Website</a>` : ""}
+      ${phone ? `<a class="chip" href="tel:${esc(phone.replace(/\s/g, ""))}">Call</a>` : ""}
+      ${place.googleMapsURI ? `<a class="chip" href="${esc(place.googleMapsURI)}" target="_blank" rel="noopener">Google Maps</a>` : ""}
+    </div>
+    <details class="place-more">
+      <summary>${hours ? "Other days · address" : "Address"}</summary>
+      ${
+        hours
+          ? `<table class="place-hours">${hours.weekdayDescriptions
+              .map((line, index) => {
+                const [day, ...rest] = line.split(": ");
+                // weekdayDescriptions start on Monday.
+                const today = weekday !== undefined && (index + 1) % 7 === weekday;
+                return `<tr${today ? ' class="today"' : ""}><td>${esc(day)}</td><td>${esc(rest.join(": "))}</td></tr>`;
+              })
+              .join("")}</table>`
+          : ""
       }
-      else placeBody.prepend(placeStatus);
-    }
-    console.error("place card", id, event);
-  };
-  element.addEventListener("gmp-error", handleError);
-  element.addEventListener("gmp-requesterror", handleError);
-  element.addEventListener("gmp-load", () => {
-    card.ready = true;
-    element.classList.add("place-card-ready");
-    if (shownCard === card) {
-      placeStatus.remove();
-      setCardVisible(card, true);
-    }
-    preloadReviews(card);
-  });
-  element.innerHTML = `
-    <gmp-place-details-place-request place="${esc(id)}"></gmp-place-details-place-request>
-    <gmp-place-media lightbox-preferred></gmp-place-media>
-    <gmp-place-attribution></gmp-place-attribution>
-    <gmp-place-name></gmp-place-name>
-    <gmp-place-address></gmp-place-address>
-    <gmp-place-rating></gmp-place-rating>
-    <gmp-place-opening-hours></gmp-place-opening-hours>
-    <gmp-place-website></gmp-place-website>`;
+      ${place.formattedAddress ? `<p>${esc(place.formattedAddress)}</p>` : ""}
+      ${phone ? `<p>${esc(phone)}</p>` : ""}
+    </details>
+    ${
+      reviews.length
+        ? `<section class="place-reviews">${reviews
+            .map(
+              (review) => `<div class="review">
+          <div><b>${esc(review.authorAttribution?.displayName ?? "")}</b> <span class="star">${review.rating ? stars(review.rating) : ""}</span>
+          <span class="muted">${esc(review.relativePublishTimeDescription ?? "")}</span></div>
+          <p>${esc(review.text ?? "")}</p>
+        </div>`,
+            )
+            .join("")}</section>`
+        : ""
+    }`;
+  for (const button of card.querySelectorAll<HTMLButtonElement>(".place-photo"))
+    button.onclick = () => openPhoto(photos, Number(button.dataset.index));
+  // A review opens to its full text when clicked.
+  for (const review of card.querySelectorAll<HTMLElement>(".review"))
+    review.onclick = () => review.classList.toggle("open");
   return card;
 }
 
-function preloadPlace(p: Place) {
-  if (p.description || !p.placeId || placeCards.has(p.placeId)) return;
-  const card = createPlaceCard(p.placeId);
-  placeCards.set(card.id, card);
-  setCardVisible(card, false);
-  withPlaceCardStyles(() => placeBody.append(card.element));
+// Photos open full size over the page; ← and → step through them, Escape closes.
+const lightbox = document.getElementById("lightbox")!;
+let lightboxPhotos: google.maps.places.Photo[] = [];
+let lightboxIndex = 0;
+function openPhoto(photos: google.maps.places.Photo[], index: number) {
+  lightboxPhotos = photos;
+  lightboxIndex = (index + photos.length) % photos.length;
+  const photo = photos[lightboxIndex]!;
+  const author = photo.authorAttributions[0];
+  lightbox.innerHTML = `<img src="${esc(photo.getURI({ maxWidth: 1600 }))}" alt="" />
+    ${author ? `<a class="credit" href="${esc(author.uri ?? "#")}" target="_blank" rel="noopener">${esc(author.displayName)}</a>` : ""}`;
+  lightbox.hidden = false;
 }
+lightbox.onclick = (event) => {
+  if (!(event.target as HTMLElement).closest(".credit")) lightbox.hidden = true;
+};
 
-function setCardVisible(card: PlaceCard, visible: boolean) {
-  card.element.classList.toggle("place-card-inactive", !visible);
-  card.element.inert = !visible;
-  if (card.reviews) {
-    const showReviews = visible && card.reviews.ready;
-    card.reviews.section.classList.toggle("place-card-inactive", !showReviews);
-    card.reviews.section.inert = !showReviews;
-  }
-}
-
-function preloadReviews(card: PlaceCard) {
-  if (card.reviews) return;
-  const section = document.createElement("section");
-  section.className = "place-reviews place-card-inactive";
-  section.inert = true;
-  const widget = withPlaceCardStyles(() => document.createElement("gmp-place-details"));
-  widget.classList.add("place-review-widget");
-  widget.innerHTML = `<gmp-place-details-place-request place="${esc(card.id)}"></gmp-place-details-place-request><gmp-place-reviews></gmp-place-reviews>`;
-  const reviews = { section, ready: false };
-  card.reviews = reviews;
-  widget.addEventListener("gmp-load", () => {
-    widget.classList.add("place-card-ready");
-    reviews.ready = true;
-    if (shownCard === card) setCardVisible(card, card.ready);
-  });
-  widget.addEventListener("gmp-requesterror", () => {
-    section.remove();
-    card.reviews = undefined;
-  });
-  section.append(widget);
-  withPlaceCardStyles(() => card.element.after(section));
-}
-
-function hideCurrentCard() {
-  if (shownCard) {
-    if (placeCards.get(shownCard.id) === shownCard) setCardVisible(shownCard, false);
-    else {
-      shownCard.element.remove();
-      shownCard.reviews?.section.remove();
-    }
-    shownCard = undefined;
-  }
-  placeBody.querySelector(":scope > .authored")?.remove();
-}
-
-function showPlace(p: Place) {
+let shownPlace: string | undefined;
+function showPlace(p: Place, date?: string) {
   if (!p.description && !p.placeId) return;
   placePanel.hidden = false;
+  const shown = p.placeId ?? p.name;
+  if (shownPlace === shown && placeBody.firstChild) return;
+  shownPlace = shown;
+  placeBody.scrollTop = 0;
   if (p.description) {
-    hideCurrentCard();
-    placeBody.insertAdjacentHTML("beforeend", `<div class="authored"><h2>${esc(p.name)}</h2>${p.description}</div>`);
-    placeBody.scrollTop = 0;
+    placeBody.innerHTML = `<div class="authored"><h2>${esc(p.name)}</h2>${p.description}</div>`;
     return;
   }
-  const id = p.placeId!;
-  const cached = placeCards.get(id);
-  if (cached && shownCard === cached) return;
-  hideCurrentCard();
-  const card = cached ?? createPlaceCard(id);
-  placeCards.set(id, card);
-  shownCard = card;
-  // Revealing an existing widget leaves it connected, so its card doesn't load again.
-  setCardVisible(card, card.ready);
-  if (!card.element.isConnected) withPlaceCardStyles(() => placeBody.append(card.element));
-  if (card.ready) preloadReviews(card);
-  placeBody.scrollTop = 0;
+  placeBody.innerHTML = `<div class="place-status" role="status">Loading ${esc(p.name)}…</div>`;
+  fetchPlace(p.placeId!).then(
+    (place) => {
+      if (shownPlace === shown) placeBody.replaceChildren(placeCard(place, date));
+    },
+    (error: unknown) => {
+      console.error("place", p.placeId, error);
+      if (shownPlace === shown)
+        placeBody.innerHTML = `<div class="place-status" role="status">Google Maps details for ${esc(p.name)} couldn’t load.</div>`;
+    },
+  );
 }
 
 /* ---------- Map layers ---------- */
@@ -397,7 +474,7 @@ function marker(item: Item, p: Place) {
     gmpClickable: true,
   });
   m.addEventListener("gmp-click", () => {
-    showPlace(p);
+    showPlace(p, trip.days[dayOf.get(item)!]?.date);
     dayLists[dayOf.get(item)!]?.setExpanded(true);
     const row = rows.get(item);
     row?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -553,7 +630,7 @@ function itemRow(item: Item, country: string) {
   row.onclick = () => {
     select(row);
     fit(ps);
-    if (single && (single.placeId || single.description)) showPlace(single);
+    if (single && (single.placeId || single.description)) showPlace(single, trip.days[dayOf.get(item)!]?.date);
   };
   row.onkeydown = (e) => e.key === "Enter" && row.click();
   rows.set(item, row);
@@ -583,10 +660,14 @@ for (const [index, day] of trip.days.entries()) {
   const locations = day.locations?.length
     ? day.locations
     : day.place.split("→").map((name) => ({ name: name.trim(), country: day.country }));
-  const pills = locations.map(({ name, country }, position) => `<span class="day-location">
+  const pills = locations
+    .map(
+      ({ name, country }, position) => `<span class="day-location">
     ${position ? '<span class="day-route-arrow" aria-hidden="true">→</span>' : ""}
     <span class="day-where" style="--c:${colorOf(country)}"><span>${flag(country)}</span><span>${esc(name)}</span></span>
-  </span>`).join("");
+  </span>`,
+    )
+    .join("");
   head.innerHTML = `<span class="day-when">${esc(when)}</span><span class="day-locations">${pills}</span>`;
   const content = document.createElement("div");
   content.id = `day-content-${index + 1}`;
@@ -620,12 +701,67 @@ for (const [index, day] of trip.days.entries()) {
 const addIcon = `<svg viewBox="0 0 24 24" width="20" height="20"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z"/></svg>`;
 const checkIcon = `<svg viewBox="0 0 24 24" width="20" height="20"><path d="m9.55 18-5.7-5.7 1.43-1.43 4.27 4.28 9.18-9.18 1.42 1.43z"/></svg>`;
 
+/**
+ * A day's plan in order: morning legs first, evening legs last, and everything else, picked
+ * options included, between. An item can say `slot` (or `endOfDay`); otherwise its slot is
+ * worked out from its kind, time, neighbours and name.
+ */
+function orderPlan(items: Item[]): Item[] {
+  const START = 0;
+  const MID = 1;
+  const END = 2;
+  const named = { start: START, mid: MID, end: END };
+  const hour = (time?: string) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(time?.trim() ?? "");
+    return m ? Number(m[1]) + Number(m[2]) / 60 : undefined;
+  };
+  const slot = new Map<Item, number>();
+  for (const item of items)
+    if (item.slot) slot.set(item, named[item.slot]);
+    else if (item.endOfDay) slot.set(item, END);
+  for (const item of items) {
+    const h = moving.has(item.kind) && !slot.has(item) ? hour(item.time) : undefined;
+    if (h !== undefined) slot.set(item, h < 12 ? START : END);
+  }
+  // An untimed leg goes with the timed leg beside it: the transfer to an evening flight is evening too.
+  for (let pass = 0; pass < 3; pass++)
+    items.forEach((item, i) => {
+      if (slot.has(item) || !moving.has(item.kind)) return;
+      const neighbour = [items[i - 1], items[i + 1]].find((n) => n && moving.has(n.kind) && slot.has(n));
+      if (neighbour) slot.set(item, slot.get(neighbour)!);
+    });
+  // Fixed steps after an evening flight or train happen that evening.
+  let late = false;
+  for (const item of items) {
+    if ((item.kind === "flight" || item.kind === "train") && slot.get(item) === END) late = true;
+    else if (late && !item.suggest && !moving.has(item.kind) && !slot.has(item)) slot.set(item, END);
+  }
+  const evening = /\b(sunset|dusk|stargaz\w*|night|dinner)\b/i;
+  for (const item of items)
+    if (
+      !slot.has(item) &&
+      (["Dinner", "Sunset", "Sunset spot"].includes(item.choice ?? "") ||
+        evening.test(item.name) ||
+        /\b(sunset|dusk|stargaz\w*)\b/i.test(item.why ?? ""))
+    )
+      slot.set(item, END);
+  // The night's stay closes the day.
+  const rank = (item: Item) => {
+    const s = slot.get(item) ?? MID;
+    return s === END && item.kind === "stay" ? END + 1 : s;
+  };
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
 /** Places each row in its day's plan or options and applies picks to rows and pins. */
 function refresh() {
   for (const { day, plan, options } of dayLists) {
     const groups = new Map<string, HTMLElement>();
     const taken = new Set(day.items.filter((item) => item.suggest && isPicked(item)).map((item) => item.choice));
-    const closingRows: HTMLElement[] = [];
+    const inPlanItems: Item[] = [];
     options.replaceChildren();
     for (const item of day.items) {
       const row = rows.get(item)!;
@@ -645,7 +781,7 @@ function refresh() {
         }
         destination = group;
       }
-      if (inPlan && item.endOfDay) closingRows.push(row);
+      if (inPlan) inPlanItems.push(item);
       else destination.append(row);
       row.classList.toggle("passed", passed);
       const pick = row.querySelector<HTMLButtonElement>(".pick");
@@ -659,12 +795,119 @@ function refresh() {
         if (item.suggest) l.pick?.(inPlan);
       }
     }
-    plan.append(...closingRows);
+    plan.append(...orderPlan(inPlanItems).map((item) => rows.get(item)!));
   }
 }
 refresh();
 map.fitBounds(all, 60);
+if (api) {
+  // Everyone's picks arrive as they are made; coming back to the tab catches up after a sleep.
+  new EventSource(`${api}/events`).onmessage = (event) =>
+    showPicks((JSON.parse(event.data as string) as { picked: string[] }).picked);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && reloadPicks());
+}
 
 // ?place=<placeId> opens that place's card on load.
 const initial = new URLSearchParams(location.search).get("place");
 if (initial) showPlace({ name: "", placeId: initial, lat: 0, lng: 0 });
+
+/* ---------- Keyboard ---------- */
+// ↑/↓ move through the open days' headers and steps and show each on the map, Home/End jump to
+// the ends, → opens a day (or a step's place), ← closes the day, Space adds or removes an option,
+// Escape closes the photo or the place card. Nothing on the page lists them.
+const rowSelector = ".day-head, .item";
+const visibleRows = () =>
+  [...timeline.querySelectorAll<HTMLElement>(rowSelector)].filter((row) => !row.closest("[hidden]"));
+const dayListOf = (el: HTMLElement) => dayLists[[...timeline.children].indexOf(el.closest(".day")!)];
+const headOf = (el: HTMLElement) => el.closest(".day")!.querySelector<HTMLElement>(".day-head")!;
+const isOpen = (head: HTMLElement) => head.getAttribute("aria-expanded") === "true";
+// One row at a time is in the tab order (a roving tabindex), so Tab leaves the list in one step.
+let current: HTMLElement | undefined;
+const setCurrent = (row: HTMLElement) => {
+  if (current && current !== row) current.tabIndex = -1;
+  current = row;
+  row.tabIndex = 0;
+};
+for (const row of timeline.querySelectorAll<HTMLElement>(rowSelector)) row.tabIndex = -1;
+for (const button of timeline.querySelectorAll<HTMLElement>(".pick")) button.tabIndex = -1;
+setCurrent(timeline.querySelector<HTMLElement>(".day-head")!);
+timeline.addEventListener("focusin", (event) => {
+  const row = (event.target as HTMLElement).closest<HTMLElement>(rowSelector);
+  if (row) setCurrent(row);
+});
+// Holding a key down previews only where it stops.
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+const preview = (row: HTMLElement) => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    if (row.classList.contains("item")) row.click();
+    else {
+      const list = dayListOf(row);
+      if (list) fit(list.day.items.flatMap(placesOf));
+    }
+  }, 90);
+};
+const go = (row: HTMLElement | undefined, show = true) => {
+  if (!row) return;
+  row.focus();
+  if (show) preview(row);
+};
+timeline.addEventListener("keydown", (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const target = event.target as HTMLElement;
+  const row = target.closest<HTMLElement>(rowSelector);
+  if (!row || target.classList.contains("pick")) return;
+  const list = visibleRows();
+  const i = list.indexOf(row);
+  const head = row.classList.contains("day-head");
+  switch (event.key) {
+    case "ArrowDown":
+      event.preventDefault();
+      go(list[Math.min(i + 1, list.length - 1)]);
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      go(list[Math.max(i - 1, 0)]);
+      break;
+    case "Home":
+      event.preventDefault();
+      go(list[0]);
+      break;
+    case "End":
+      event.preventDefault();
+      go(list[list.length - 1]);
+      break;
+    case "ArrowRight":
+      event.preventDefault();
+      if (head && isOpen(row)) go(list[i + 1]);
+      else row.click();
+      break;
+    case "ArrowLeft": {
+      event.preventDefault();
+      const dayHead = headOf(row);
+      if (isOpen(dayHead)) dayHead.click();
+      go(dayHead);
+      break;
+    }
+    case " ": {
+      if (head) break;
+      event.preventDefault();
+      const item = itemsByRow.get(row);
+      if (item?.suggest) {
+        togglePick(item);
+        // Picking moves the row between the options and the plan; keep focus on it.
+        requestAnimationFrame(() => go(row, false));
+      } else row.click();
+      break;
+    }
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (!lightbox.hidden) {
+    if (event.key === "Escape") lightbox.hidden = true;
+    else if (event.key === "ArrowRight") openPhoto(lightboxPhotos, lightboxIndex + 1);
+    else if (event.key === "ArrowLeft") openPhoto(lightboxPhotos, lightboxIndex - 1);
+    else return;
+    event.preventDefault();
+  } else if (event.key === "Escape" && !placePanel.hidden) placePanel.hidden = true;
+});
