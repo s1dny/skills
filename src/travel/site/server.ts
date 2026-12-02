@@ -83,7 +83,10 @@ const htmlResponse = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
 
 const moving = new Set(["flight", "train", "ferry", "drive", "walk", "stay"]);
-/** A photo for the trip's card: its best-known sight that is already kept (most rated). */
+/**
+ * The trip card's photo: the landscape photo of its best-known sight (the kept place with the
+ * most ratings that has one), cropped to the card. Airports and stations aren't sights.
+ */
 async function coverOf(trip: Trip) {
   const ids = new Set(
     trip.days.flatMap((day) =>
@@ -92,11 +95,13 @@ async function coverOf(trip: Trip) {
         .flatMap((item) => (item.places ?? []).map((p) => p.placeId).filter((id): id is string => !!id)),
     ),
   );
-  const kept = (await Promise.all([...ids].map((id) => store.keptPlace(id)))).filter(
-    (p): p is PlaceInfo => !!p?.photos.length,
+  const wide = (place: PlaceInfo) =>
+    place.photos.find((photo) => photo.width && photo.height && photo.width / photo.height >= 1.3);
+  const sights = (await Promise.all([...ids].map((id) => store.keptPlace(id)))).filter(
+    (p): p is PlaceInfo => !!p && !!wide(p) && !/airport|station|terminal/i.test(p.category ?? ""),
   );
-  const best = kept.sort((a, b) => (b.ratings ?? 0) - (a.ratings ?? 0))[0];
-  return best && `${best.photos[0]!.src}=w720-h405-p-k-no-rj`;
+  const best = sights.sort((a, b) => (b.ratings ?? 0) - (a.ratings ?? 0))[0];
+  return best && `${wide(best)!.src}=w960-h540-p-k-no-rj`;
 }
 
 async function summaries() {

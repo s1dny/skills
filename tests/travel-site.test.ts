@@ -180,15 +180,23 @@ describe("travel site", () => {
       null,
       { timeout: 20_000 },
     );
-    expect(await card.locator("a.chip", { hasText: "Directions" }).getAttribute("href")).toContain(
-      "destination_place_id=",
-    );
+    // The main button opens the place in Google Maps.
+    expect(await card.locator("a.chip.fill").textContent()).toContain("Open in Google Maps");
+    expect(await card.locator("a.chip.fill").getAttribute("href")).toContain("place_id:");
+    // Steps show their kind as an emoji.
+    expect(await page.locator(".item:has-text('Promthep Cape') .icon").textContent()).toBe("🏛️");
     // No Google place widget, no shortcut hints, and Google's own shortcuts button is hidden.
     expect(await page.locator("gmp-place-details").count()).toBe(0);
     expect(await page.locator(".kbd-hint").count()).toBe(0);
     await page.waitForSelector(".gm-style");
     await page.waitForSelector('button[aria-label="Keyboard shortcuts"]', { state: "attached" });
     expect(await page.locator('button[aria-label="Keyboard shortcuts"]').filter({ visible: true }).count()).toBe(0);
+    // "N photos" shows every photo in a grid; Escape goes back to the card.
+    const shown = Number((await card.locator(".see-photos").textContent())!.match(/\d+/)![0]);
+    await card.locator(".see-photos").click();
+    expect(await page.locator("#place .gallery-photo").count()).toBe(shown);
+    await page.keyboard.press("Escape");
+    await card.waitFor();
     // A photo opens over the page; Escape closes it, then the card.
     await card.locator(".place-photo").first().click();
     await page.waitForSelector("#lightbox img");

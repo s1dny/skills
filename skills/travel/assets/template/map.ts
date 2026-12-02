@@ -75,42 +75,42 @@ const placesApi = tripTag.dataset.places;
 
 // Country colours avoid the Gemini blue reserved for AI suggestions.
 const vivid = ["#00acc1", "#fb8c00", "#3949ab", "#d81b60", "#00897b", "#f4b400", "#6d4c41", "#546e7a"];
-// Each kind's Material Symbol and Google Maps category colour.
+// Each kind's emoji and Google Maps category colour (the tint behind it, and its pin).
 const transit = "#5b6b7d";
 const food = "#e8710a";
 const sights = "#12939a";
 const nature = "#188038";
 const water = "#1a73a8";
-const kinds: Record<string, [icon: string, color: string]> = {
-  flight: ["flight", transit],
-  train: ["train", transit],
-  ferry: ["directions_boat", transit],
-  boat: ["sailing", water],
-  drive: ["directions_car", transit],
-  walk: ["directions_walk", transit],
-  stay: ["hotel", "#c5487b"],
-  beach: ["beach_access", water],
-  hike: ["hiking", nature],
-  sight: ["account_balance", sights],
-  museum: ["museum", sights],
-  mosque: ["mosque", "#6a6fb3"],
-  church: ["church", "#6a6fb3"],
-  castle: ["castle", sights],
-  view: ["landscape", nature],
-  park: ["park", nature],
-  village: ["holiday_village", sights],
-  market: ["storefront", "#5a64c8"],
-  food: ["restaurant", food],
-  cafe: ["local_cafe", food],
-  bar: ["local_bar", food],
-  bath: ["hot_tub", water],
-  tour: ["tour", sights],
-  event: ["event", "#a142f4"],
-  eclipse: ["dark_mode", "#3c4043"],
-  dive: ["scuba_diving", water],
-  stars: ["nights_stay", "#3c4043"],
+const kinds: Record<string, [emoji: string, color: string]> = {
+  flight: ["✈️", transit],
+  train: ["🚆", transit],
+  ferry: ["⛴️", transit],
+  boat: ["🚤", water],
+  drive: ["🚗", transit],
+  walk: ["🚶", transit],
+  stay: ["🛏️", "#c5487b"],
+  beach: ["🏖️", water],
+  hike: ["🥾", nature],
+  sight: ["🏛️", sights],
+  museum: ["🏺", sights],
+  mosque: ["🕌", "#6a6fb3"],
+  church: ["⛪", "#6a6fb3"],
+  castle: ["🏰", sights],
+  view: ["🌅", nature],
+  park: ["🌳", nature],
+  village: ["🏘️", sights],
+  market: ["🛍️", "#5a64c8"],
+  food: ["🍽️", food],
+  cafe: ["☕", food],
+  bar: ["🍸", food],
+  bath: ["🛁", water],
+  tour: ["🧭", sights],
+  event: ["⭐", "#a142f4"],
+  eclipse: ["🌑", "#3c4043"],
+  dive: ["🤿", water],
+  stars: ["🌌", "#3c4043"],
 };
-const kindOf = (kind: string) => kinds[kind] ?? ["location_on", "#ea4335"];
+const kindOf = (kind: string) => kinds[kind] ?? ["📍", "#ea4335"];
 const moving = new Set(["flight", "train", "ferry", "drive", "walk"]);
 const activityKinds = new Set([
   "boat",
@@ -366,16 +366,12 @@ const hostOf = (url: string) => {
 };
 
 function placeCard(place: PlaceInfo, date?: string) {
-  const photos = place.photos.slice(0, 3);
+  // One tall photo and up to three beside it.
+  const photos = place.photos.slice(0, 4);
   const weekday = date ? parseDate(date).getUTCDay() : undefined;
   const hours = place.hours;
   const hoursLabel = date ? fmt(date, { weekday: "short", day: "numeric", month: "short" }) : "Hours";
   const hoursThen = hours && weekday !== undefined ? hours[weekday] : undefined;
-  const directions = `https://www.google.com/maps/dir/?${new URLSearchParams({
-    api: "1",
-    destination: place.name,
-    destination_place_id: place.id,
-  })}`;
   const reviews = place.reviews.slice(0, 5);
   const sub = [place.category, place.price].filter(Boolean).join(" · ");
   // Monday first, as Google lists them.
@@ -388,7 +384,7 @@ function placeCard(place: PlaceInfo, date?: string) {
         ? `<div class="place-photos n${photos.length}">${photos
             .map(
               (photo, index) =>
-                `<button type="button" class="place-photo" data-index="${index}" aria-label="Photo ${index + 1} of ${place.photos.length}"><img src="${esc(index ? photoUrl(photo.src, 400, 300) : photoUrl(photo.src, 880, 660))}" alt="" referrerpolicy="no-referrer" ${index ? 'loading="lazy"' : ""} /></button>`,
+                `<button type="button" class="place-photo" data-index="${index}" aria-label="Photo ${index + 1} of ${place.photos.length}"><img src="${esc(index ? photoUrl(photo.src, 400, 340) : photoUrl(photo.src, 880, 800))}" alt="" referrerpolicy="no-referrer" ${index ? 'loading="lazy"' : ""} /></button>`,
             )
             .join("")}
           ${place.photos.length > 1 ? `<button type="button" class="see-photos">${icon("photo_library")}${place.photos.length} photos</button>` : ""}
@@ -410,10 +406,9 @@ function placeCard(place: PlaceInfo, date?: string) {
         : ""
     }</div>
     <div class="place-chips">
-      <a class="chip fill" href="${esc(directions)}" target="_blank" rel="noopener">${icon("directions")}Directions</a>
+      <a class="chip fill" href="${esc(place.url)}" target="_blank" rel="noopener">${icon("map")}Open in Google Maps</a>
       ${place.website ? `<a class="chip" href="${esc(place.website)}" target="_blank" rel="noopener">${icon("language")}Website</a>` : ""}
       ${place.phone ? `<a class="chip" href="tel:${esc(place.phone.replace(/\s/g, ""))}">${icon("call")}Call</a>` : ""}
-      <a class="chip" href="${esc(place.url)}" target="_blank" rel="noopener">${icon("map")}Google Maps</a>
     </div>
     <ul class="place-info">
       ${place.address ? `<li>${icon("location_on")}<span>${esc(place.address)}</span></li>` : ""}
@@ -450,11 +445,41 @@ function placeCard(place: PlaceInfo, date?: string) {
   for (const button of card.querySelectorAll<HTMLButtonElement>(".place-photo"))
     button.onclick = () => openPhoto(place.photos, Number(button.dataset.index));
   const all = card.querySelector<HTMLButtonElement>(".see-photos");
-  if (all) all.onclick = () => openPhoto(place.photos, 0);
+  if (all) all.onclick = (event) => (event.stopPropagation(), openGallery(place, card));
   // A review opens to its full text when clicked.
   for (const review of card.querySelectorAll<HTMLElement>(".review"))
     review.onclick = () => review.classList.toggle("open");
   return card;
+}
+
+// "N photos" swaps the card for every photo in a grid; ← (or Escape) goes back to the card.
+let gallery: { card: HTMLElement; scroll: number } | undefined;
+function openGallery(place: PlaceInfo, card: HTMLElement) {
+  gallery = { card, scroll: placeBody.scrollTop };
+  const view = document.createElement("section");
+  view.className = "gallery";
+  view.innerHTML = `
+    <header class="gallery-head">
+      <button type="button" class="icon-btn gallery-back" aria-label="Back to ${esc(place.name)}">${icon("arrow_back")}</button>
+      <div><h2>Photos</h2><div class="muted">${esc(place.name)}</div></div>
+    </header>
+    <div class="gallery-grid">${place.photos
+      .map(
+        (photo, index) =>
+          `<button type="button" class="gallery-photo${index % 5 === 0 ? " wide" : ""}" data-index="${index}" aria-label="Photo ${index + 1} of ${place.photos.length}"><img src="${esc(photoUrl(photo.src, index % 5 === 0 ? 880 : 440, index % 5 === 0 ? 560 : 440))}" alt="" referrerpolicy="no-referrer" loading="lazy" /></button>`,
+      )
+      .join("")}</div>`;
+  view.querySelector<HTMLButtonElement>(".gallery-back")!.onclick = closeGallery;
+  for (const button of view.querySelectorAll<HTMLButtonElement>(".gallery-photo"))
+    button.onclick = () => openPhoto(place.photos, Number(button.dataset.index));
+  placeBody.replaceChildren(view);
+  placeBody.scrollTop = 0;
+}
+function closeGallery() {
+  if (!gallery) return;
+  placeBody.replaceChildren(gallery.card);
+  placeBody.scrollTop = gallery.scroll;
+  gallery = undefined;
 }
 
 // Photos open full size over the page; ← and → step through them, Escape closes.
@@ -491,6 +516,7 @@ function showPlace(p: Place, date?: string) {
   const shown = `${p.placeId ?? p.name}@${date ?? ""}`;
   if (shownPlace === shown && placeBody.firstChild) return;
   shownPlace = shown;
+  gallery = undefined;
   placeBody.scrollTop = 0;
   if (p.description) {
     placeBody.innerHTML = `<div class="authored"><h2>${esc(p.name)}</h2>${p.description}</div>`;
@@ -529,7 +555,7 @@ function marker(item: Item, p: Place) {
   const pin = document.createElement("div");
   pin.className = item.suggest ? "map-pin option" : "map-pin";
   pin.style.setProperty("--k", color);
-  pin.innerHTML = `${pinShape}${icon(glyph)}`;
+  pin.innerHTML = `${pinShape}<span class="map-pin-glyph" aria-hidden="true">${glyph}</span>`;
   const m = new AdvancedMarkerElement({
     map,
     position: p,
@@ -586,13 +612,14 @@ function line(item: Item, country: string): Layer | undefined {
     (polys = [new Polyline({ map, path: [a, b], geodesic, strokeOpacity: 0, icons })]);
   if (kind === "flight") {
     straight([dash("M 0,-1 0,1", 2.5, "14px", "#fff")]);
-    // A plane at the arc's midpoint, turned to the flight's heading (the symbol points north).
+    // ✈️ at the arc's midpoint, turned to the flight's heading.
     const mid = spherical.interpolate(a, b, 0.5);
     // The wrapper centres the plane on the point; only the inner glyph rotates, so the turn can't shift it off the arc.
     const el = document.createElement("div");
     el.className = "plane";
-    el.innerHTML = icon("flight");
-    (el.firstElementChild as HTMLElement).style.rotate = `${spherical.computeHeading(mid, b)}deg`;
+    el.innerHTML = "<span>✈️</span>";
+    // The emoji itself points north-east.
+    (el.firstElementChild as HTMLElement).style.rotate = `${spherical.computeHeading(mid, b) - 45}deg`;
     new AdvancedMarkerElement({ map, position: mid, content: el, zIndex: -1 });
   } else if (kind === "train")
     straight(
@@ -682,7 +709,7 @@ function itemRow(item: Item, country: string) {
   const [glyph, color] = kindOf(item.kind);
   row.style.setProperty("--k", color);
   row.innerHTML = `
-    <span class="icon">${icon(glyph)}</span>
+    <span class="icon" aria-hidden="true">${glyph}</span>
     <span class="body">
       <span class="line1"><span class="name" title="${esc(item.name)}">${esc(item.name)}</span>${item.price ? `<span class="price">${esc(item.price)}</span>` : ""}</span>
       ${detail ? `<span class="detail" title="${detail}">${detail}</span>` : ""}
@@ -994,5 +1021,6 @@ document.addEventListener("keydown", (event) => {
     else if (event.key === "ArrowLeft") openPhoto(lightboxPhotos, lightboxIndex - 1);
     else return;
     event.preventDefault();
-  } else if (event.key === "Escape" && !placePanel.hidden) placePanel.hidden = true;
+  } else if (event.key === "Escape" && gallery) closeGallery();
+  else if (event.key === "Escape" && !placePanel.hidden) placePanel.hidden = true;
 });
