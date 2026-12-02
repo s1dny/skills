@@ -14,6 +14,7 @@ stdenvNoCC.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ../src/travel/page.ts
+      ../src/travel/place-info.ts
       ../src/travel/site
       ../skills/travel/assets/template/index.html
       ../skills/travel/assets/template/map.ts

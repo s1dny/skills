@@ -36,48 +36,81 @@ type Item = {
 };
 type DayLocation = { name: string; country: string };
 type Day = { date?: string; title?: string; place: string; country: string; locations?: DayLocation[]; items: Item[] };
-type Trip = { title: string; subtitle?: string; days: Day[] };
+/** A place card's data, as src/travel/place-info.ts keeps it. */
+type PlaceInfo = {
+  id: string;
+  name: string;
+  category?: string;
+  shortAddress?: string;
+  address?: string;
+  summary?: string;
+  rating?: number;
+  ratings?: number;
+  price?: string;
+  phone?: string;
+  website?: string;
+  url: string;
+  hours?: string[];
+  photos: { src: string; author?: string; authorUrl?: string }[];
+  reviews: { author: string; authorUrl?: string; avatar?: string; rating?: number; when?: string; text: string }[];
+};
+type Trip = {
+  title: string;
+  subtitle?: string;
+  days: Day[];
+  /** Drive and walk legs' roads, by leg key, as encoded polylines. */
+  routes?: Record<string, string>;
+  /** Place cards, by place id, in a map built to one file. */
+  placeData?: Record<string, PlaceInfo>;
+};
 
-// The page carries the trip: `travel map build` writes it into the file, and the site writes it
-// in when it serves the page, with the trip's API path in data-api. Without one, picks stay in
-// this browser.
+// The page carries the trip: `travel map build` writes it into the file with its routes and
+// place cards; the site writes it in with its routes and serves place cards from data-places.
+// With data-api, picks are shared on the site; without, they stay in this browser.
 const tripTag = document.getElementById("trip-data")!;
 const trip = JSON.parse(tripTag.textContent!) as Trip;
 const mapsKey = tripTag.dataset.key;
 const api = tripTag.dataset.api;
+const placesApi = tripTag.dataset.places;
 
 // Country colours avoid the Gemini blue reserved for AI suggestions.
 const vivid = ["#00acc1", "#fb8c00", "#3949ab", "#d81b60", "#00897b", "#f4b400", "#6d4c41", "#546e7a"];
-const gemini = "#4285f4";
-const glyphs: Record<string, string> = {
-  flight: "✈️",
-  train: "🚆",
-  ferry: "⛴️",
-  boat: "🚤",
-  drive: "🚗",
-  walk: "🚶",
-  stay: "🛏️",
-  beach: "🏖️",
-  hike: "🥾",
-  sight: "🏛️",
-  museum: "🏺",
-  mosque: "🕌",
-  church: "⛪",
-  castle: "🏰",
-  view: "🌅",
-  park: "🌳",
-  village: "🏘️",
-  market: "🛍️",
-  food: "🍽️",
-  cafe: "☕",
-  bar: "🍸",
-  bath: "🛁",
-  tour: "🧭",
-  event: "⭐",
-  eclipse: "🌑",
-  dive: "🤿",
-  stars: "🌌",
+// Each kind's Material Symbol and Google Maps category colour.
+const transit = "#5b6b7d";
+const food = "#e8710a";
+const sights = "#12939a";
+const nature = "#188038";
+const water = "#1a73a8";
+const kinds: Record<string, [icon: string, color: string]> = {
+  flight: ["flight", transit],
+  train: ["train", transit],
+  ferry: ["directions_boat", transit],
+  boat: ["sailing", water],
+  drive: ["directions_car", transit],
+  walk: ["directions_walk", transit],
+  stay: ["hotel", "#c5487b"],
+  beach: ["beach_access", water],
+  hike: ["hiking", nature],
+  sight: ["account_balance", sights],
+  museum: ["museum", sights],
+  mosque: ["mosque", "#6a6fb3"],
+  church: ["church", "#6a6fb3"],
+  castle: ["castle", sights],
+  view: ["landscape", nature],
+  park: ["park", nature],
+  village: ["holiday_village", sights],
+  market: ["storefront", "#5a64c8"],
+  food: ["restaurant", food],
+  cafe: ["local_cafe", food],
+  bar: ["local_bar", food],
+  bath: ["hot_tub", water],
+  tour: ["tour", sights],
+  event: ["event", "#a142f4"],
+  eclipse: ["dark_mode", "#3c4043"],
+  dive: ["scuba_diving", water],
+  stars: ["nights_stay", "#3c4043"],
 };
+const kindOf = (kind: string) => kinds[kind] ?? ["location_on", "#ea4335"];
 const moving = new Set(["flight", "train", "ferry", "drive", "walk"]);
 const activityKinds = new Set([
   "boat",
@@ -104,11 +137,16 @@ const activityKinds = new Set([
 
 const esc = (value = "") =>
   value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const icon = (name: string, cls = "") => `<span class="ms${cls ? ` ${cls}` : ""}" aria-hidden="true">${name}</span>`;
 const flag = (code: string) =>
   /^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "";
 const parseDate = (d: string) => new Date(`${d}T00:00:00Z`);
 const fmt = (d: string, o: Intl.DateTimeFormatOptions) =>
   parseDate(d).toLocaleDateString("en-AU", { timeZone: "UTC", ...o });
+const localToday = (() => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+})();
 
 // Countries in order of first appearance; each gets the next Vivid colour.
 const countries: string[] = [];
@@ -224,6 +262,25 @@ function showPicks(keys: string[]) {
 }
 const reloadPicks = () => loadPicks().then(showPicks, (error: unknown) => console.error(error));
 
+/* ---------- The trip's header ---------- */
+{
+  const dates = trip.days
+    .map((day) => day.date)
+    .filter((d): d is string => !!d)
+    .sort();
+  const [first, last] = [dates[0], dates.at(-1)];
+  const range =
+    first && last
+      ? `${fmt(first, { day: "numeric", month: "short", ...(first.slice(0, 4) === last.slice(0, 4) ? {} : { year: "numeric" }) })} – ${fmt(last, { day: "numeric", month: "short", year: "numeric" })}`
+      : "";
+  const meta = [trip.subtitle, [range, `${trip.days.length} days`].filter(Boolean).join(" · ")].filter(Boolean);
+  // On the site, the arrow goes back to every trip.
+  document.getElementById("trip-head")!.innerHTML = `
+    ${api ? `<a class="icon-btn" href="/" aria-label="All trips" title="All trips">${icon("arrow_back")}</a>` : ""}
+    <div><h1>${esc(trip.title)}</h1>${meta.map((m) => `<div class="meta">${esc(m)}</div>`).join("")}</div>`;
+  document.title = trip.title;
+}
+
 // Google's bootstrap loader: the script defines google.maps.importLibrary once it has loaded.
 if (!mapsKey) throw new Error("No Maps key; build with `bun run travel map build <folder>`.");
 const mapsLoaded = new Promise<void>((resolve, reject) => {
@@ -236,21 +293,14 @@ const mapsLoaded = new Promise<void>((resolve, reject) => {
 });
 await mapsLoaded;
 const importLibrary = google.maps.importLibrary;
-const [
-  { Map: GoogleMap, Polyline },
-  { AdvancedMarkerElement },
-  { Place: GooglePlace },
-  { Route },
-  { LatLngBounds },
-  { spherical },
-] = await Promise.all([
-  importLibrary("maps") as Promise<google.maps.MapsLibrary>,
-  importLibrary("marker") as Promise<google.maps.MarkerLibrary>,
-  importLibrary("places") as Promise<google.maps.PlacesLibrary>,
-  importLibrary("routes") as Promise<google.maps.RoutesLibrary>,
-  importLibrary("core") as Promise<google.maps.CoreLibrary>,
-  importLibrary("geometry") as Promise<google.maps.GeometryLibrary>,
-]);
+// Only the map itself comes from Google here: places and routes arrive with the trip.
+const [{ Map: GoogleMap, Polyline }, { AdvancedMarkerElement }, { LatLngBounds }, { spherical, encoding }] =
+  await Promise.all([
+    importLibrary("maps") as Promise<google.maps.MapsLibrary>,
+    importLibrary("marker") as Promise<google.maps.MarkerLibrary>,
+    importLibrary("core") as Promise<google.maps.CoreLibrary>,
+    importLibrary("geometry") as Promise<google.maps.GeometryLibrary>,
+  ]);
 
 const mapElement = document.getElementById("map")!;
 const map = new GoogleMap(mapElement, {
@@ -258,6 +308,7 @@ const map = new GoogleMap(mapElement, {
   mapTypeId: "hybrid",
   streetViewControl: false,
   fullscreenControl: false,
+  clickableIcons: false,
 });
 const updateOverview = () => {
   mapElement.classList.toggle("map-overview", (map.getZoom() ?? 0) < 9);
@@ -266,72 +317,69 @@ map.addListener("zoom_changed", updateOverview);
 updateOverview();
 
 /* ---------- Right panel: the place card ---------- */
-// Built from the place's own data (Places API through the Maps JavaScript API), not Google's
-// card widget, so it can look like the rest of the page.
+// Built from the place's kept data (Google Maps' own, fetched once by the site or the build), not
+// Google's card widget, so it looks like the rest of the page and costs nothing to open.
 const placePanel = document.getElementById("place")!;
 const placeBody = document.getElementById("place-body")!;
 document.getElementById("place-close")!.onclick = () => (placePanel.hidden = true);
-const placeFields = [
-  "displayName",
-  "primaryTypeDisplayName",
-  "shortFormattedAddress",
-  "formattedAddress",
-  "rating",
-  "userRatingCount",
-  "regularOpeningHours",
-  "utcOffsetMinutes",
-  "websiteURI",
-  "internationalPhoneNumber",
-  "nationalPhoneNumber",
-  "googleMapsURI",
-  "photos",
-  "reviews",
-];
-const placeData = new Map<string, Promise<google.maps.places.Place>>();
+const placeData = new Map<string, Promise<PlaceInfo>>();
 function fetchPlace(id: string) {
   let request = placeData.get(id);
   if (!request) {
-    request = new GooglePlace({ id }).fetchFields({ fields: placeFields }).then(({ place }) => place);
+    const inline = trip.placeData?.[id];
+    request = inline
+      ? Promise.resolve(inline)
+      : placesApi
+        ? fetch(`${placesApi}/${encodeURIComponent(id)}`).then((response) => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.json() as Promise<PlaceInfo>;
+          })
+        : Promise.reject(new Error("This map has no place details; build it again."));
     // A failed fetch is tried again the next time the place opens.
     request.catch(() => placeData.delete(id));
     placeData.set(id, request);
   }
   return request;
 }
-/** The place itself is fetched when its day opens, so its card is ready by the time it's clicked. */
+/** A day's places are fetched when it opens, so each card is ready by the time it's clicked. */
 function preloadPlace(p: Place) {
   if (p.description || !p.placeId) return;
   fetchPlace(p.placeId).catch((error: unknown) => console.error("place", p.placeId, error));
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
-const clock = (point: google.maps.places.OpeningHoursPoint) => `${two(point.hour)}:${two(point.minute)}`;
-/** Opening hours on one weekday (0 is Sunday), in the place's own time. */
-function hoursOn(hours: google.maps.places.OpeningHours, weekday: number) {
-  const periods = hours.periods.filter((period) => period.open.day === weekday);
-  if (!periods.length) return "Closed";
-  if (periods.length === 1 && !periods[0]!.close) return "Open 24 hours";
-  return periods.map((period) => `${clock(period.open)}–${period.close ? clock(period.close) : "late"}`).join(", ");
-}
-const stars = (rating: number) => "★★★★★".slice(0, Math.round(rating)) + "☆☆☆☆☆".slice(0, 5 - Math.round(rating));
+// Google photo URLs take a size: fit within w×h, JPEG. Google refuses them with another site as
+// the referrer, so every photo is fetched without one (the Maps key itself still needs it).
+const photoUrl = (src: string, w: number, h: number) => `${src}=w${w}-h${h}-k-no-rj`;
+const starRow = (rating: number) =>
+  `<span class="stars" aria-label="${rating.toFixed(1)} stars">${[1, 2, 3, 4, 5]
+    .map((n) => (rating >= n - 0.25 ? icon("star") : rating >= n - 0.75 ? icon("star_half") : icon("star", "off")))
+    .join("")}</span>`;
 const compact = (n: number) => new Intl.NumberFormat("en-AU", { notation: "compact" }).format(n);
-const linkIcon = {
-  directions: `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M21.71 11.29 12.7 2.29a1 1 0 0 0-1.41 0l-9 9a1 1 0 0 0 0 1.41l9 9a1 1 0 0 0 1.41 0l9-9a1 1 0 0 0 .01-1.41zM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5z"/></svg>`,
+const grouped = (n: number) => new Intl.NumberFormat("en-AU").format(n);
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 };
 
-function placeCard(place: google.maps.places.Place, date?: string) {
-  const photos = (place.photos ?? []).slice(0, 3);
+function placeCard(place: PlaceInfo, date?: string) {
+  const photos = place.photos.slice(0, 3);
   const weekday = date ? parseDate(date).getUTCDay() : undefined;
-  const hours = place.regularOpeningHours;
+  const hours = place.hours;
   const hoursLabel = date ? fmt(date, { weekday: "short", day: "numeric", month: "short" }) : "Hours";
-  const hoursNow = hours && weekday !== undefined ? hoursOn(hours, weekday) : undefined;
+  const hoursThen = hours && weekday !== undefined ? hours[weekday] : undefined;
   const directions = `https://www.google.com/maps/dir/?${new URLSearchParams({
     api: "1",
-    destination: place.displayName ?? "",
+    destination: place.name,
     destination_place_id: place.id,
   })}`;
-  const phone = place.internationalPhoneNumber ?? place.nationalPhoneNumber;
-  const reviews = (place.reviews ?? []).filter((review) => review.text).slice(0, 5);
+  const reviews = place.reviews.slice(0, 5);
+  const sub = [place.category, place.price].filter(Boolean).join(" · ");
+  // Monday first, as Google lists them.
+  const week = [1, 2, 3, 4, 5, 6, 0];
   const card = document.createElement("article");
   card.className = "place-card";
   card.innerHTML = `
@@ -339,61 +387,70 @@ function placeCard(place: google.maps.places.Place, date?: string) {
       photos.length
         ? `<div class="place-photos n${photos.length}">${photos
             .map(
-              (
-                photo,
-                index,
-              ) => `<button type="button" class="place-photo" data-index="${index}" aria-label="Photo ${index + 1}"
-          style="background-image:url('${esc(photo.getURI({ maxWidth: index ? 400 : 800 }))}')"></button>`,
+              (photo, index) =>
+                `<button type="button" class="place-photo" data-index="${index}" aria-label="Photo ${index + 1} of ${place.photos.length}"><img src="${esc(index ? photoUrl(photo.src, 400, 300) : photoUrl(photo.src, 880, 660))}" alt="" referrerpolicy="no-referrer" ${index ? 'loading="lazy"' : ""} /></button>`,
             )
-            .join("")}</div>`
+            .join("")}
+          ${place.photos.length > 1 ? `<button type="button" class="see-photos">${icon("photo_library")}${place.photos.length} photos</button>` : ""}
+        </div>`
         : ""
     }
     <header class="place-head">
-      <h2>${esc(place.displayName ?? "")}</h2>
-      <div class="place-sub">${esc([place.primaryTypeDisplayName, place.shortFormattedAddress].filter(Boolean).join(" · "))}</div>
+      <h2>${esc(place.name)}</h2>
+      ${sub ? `<div class="place-sub">${esc(sub)}</div>` : ""}
+      ${place.summary ? `<p class="place-summary">${esc(place.summary)}</p>` : ""}
     </header>
-    <div class="place-facts">
-      ${hours ? `<div class="place-fact"><small>${esc(hoursLabel)}</small><span class="${hoursNow === "Closed" ? "closed" : "open"}">${esc(hoursNow ?? (hours.weekdayDescriptions.length ? "See below" : ""))}</span></div>` : ""}
-      ${place.rating ? `<div class="place-fact"><small>Rating</small><b>${place.rating.toFixed(1)}</b> <span class="star">★</span> <span class="muted">${place.userRatingCount ? compact(place.userRatingCount) : ""}</span></div>` : ""}
-    </div>
+    <div class="place-facts">${
+      hours
+        ? `<div class="place-fact"><small>${icon("schedule")}${esc(hoursLabel)}</small><span class="value ${hoursThen === "Closed" ? "closed" : "open"}">${esc(hoursThen ?? "See hours")}</span></div>`
+        : ""
+    }${
+      place.rating
+        ? `<div class="place-fact"><small>${icon("star")}Rating</small><span class="value">${place.rating.toFixed(1)} ${starRow(place.rating)}</span>${place.ratings ? `<span class="muted">${compact(place.ratings)} reviews</span>` : ""}</div>`
+        : ""
+    }</div>
     <div class="place-chips">
-      <a class="chip fill" href="${esc(directions)}" target="_blank" rel="noopener">${linkIcon.directions}Directions</a>
-      ${place.websiteURI ? `<a class="chip" href="${esc(place.websiteURI)}" target="_blank" rel="noopener">Website</a>` : ""}
-      ${phone ? `<a class="chip" href="tel:${esc(phone.replace(/\s/g, ""))}">Call</a>` : ""}
-      ${place.googleMapsURI ? `<a class="chip" href="${esc(place.googleMapsURI)}" target="_blank" rel="noopener">Google Maps</a>` : ""}
+      <a class="chip fill" href="${esc(directions)}" target="_blank" rel="noopener">${icon("directions")}Directions</a>
+      ${place.website ? `<a class="chip" href="${esc(place.website)}" target="_blank" rel="noopener">${icon("language")}Website</a>` : ""}
+      ${place.phone ? `<a class="chip" href="tel:${esc(place.phone.replace(/\s/g, ""))}">${icon("call")}Call</a>` : ""}
+      <a class="chip" href="${esc(place.url)}" target="_blank" rel="noopener">${icon("map")}Google Maps</a>
     </div>
-    <details class="place-more">
-      <summary>${hours ? "Other days · address" : "Address"}</summary>
+    <ul class="place-info">
+      ${place.address ? `<li>${icon("location_on")}<span>${esc(place.address)}</span></li>` : ""}
       ${
         hours
-          ? `<table class="place-hours">${hours.weekdayDescriptions
-              .map((line, index) => {
-                const [day, ...rest] = line.split(": ");
-                // weekdayDescriptions start on Monday.
-                const today = weekday !== undefined && (index + 1) % 7 === weekday;
-                return `<tr${today ? ' class="today"' : ""}><td>${esc(day)}</td><td>${esc(rest.join(": "))}</td></tr>`;
-              })
-              .join("")}</table>`
+          ? `<li>${icon("schedule")}<details class="place-more"><summary>Opening hours ${icon("expand_more")}</summary><table class="place-hours">${week
+              .map(
+                (d) =>
+                  `<tr${d === weekday ? ' class="today"' : ""}><td>${weekdays[d]}</td><td>${esc(hours[d] ?? "")}</td></tr>`,
+              )
+              .join("")}</table></details></li>`
           : ""
       }
-      ${place.formattedAddress ? `<p>${esc(place.formattedAddress)}</p>` : ""}
-      ${phone ? `<p>${esc(phone)}</p>` : ""}
-    </details>
+      ${place.website ? `<li>${icon("language")}<a href="${esc(place.website)}" target="_blank" rel="noopener">${esc(hostOf(place.website))}</a></li>` : ""}
+      ${place.phone ? `<li>${icon("call")}<a href="tel:${esc(place.phone.replace(/\s/g, ""))}">${esc(place.phone)}</a></li>` : ""}
+    </ul>
     ${
       reviews.length
-        ? `<section class="place-reviews">${reviews
+        ? `<section class="place-reviews"><h3>Reviews${place.ratings ? ` <span class="muted">· ${grouped(place.ratings)}</span>` : ""}</h3>${reviews
             .map(
               (review) => `<div class="review">
-          <div><b>${esc(review.authorAttribution?.displayName ?? "")}</b> <span class="star">${review.rating ? stars(review.rating) : ""}</span>
-          <span class="muted">${esc(review.relativePublishTimeDescription ?? "")}</span></div>
-          <p>${esc(review.text ?? "")}</p>
+          <div class="review-head">
+            ${review.avatar ? `<img class="avatar" src="${esc(review.avatar)}" alt="" referrerpolicy="no-referrer" />` : `<span class="avatar">${esc(review.author.slice(0, 1).toUpperCase())}</span>`}
+            <b>${esc(review.author)}</b>
+            <span class="review-meta">${review.rating ? starRow(review.rating) : ""}${esc(review.when ?? "")}</span>
+          </div>
+          <p>${esc(review.text)}</p>
         </div>`,
             )
             .join("")}</section>`
         : ""
-    }`;
+    }
+    <p class="place-source">Photos, reviews and hours from Google Maps</p>`;
   for (const button of card.querySelectorAll<HTMLButtonElement>(".place-photo"))
-    button.onclick = () => openPhoto(photos, Number(button.dataset.index));
+    button.onclick = () => openPhoto(place.photos, Number(button.dataset.index));
+  const all = card.querySelector<HTMLButtonElement>(".see-photos");
+  if (all) all.onclick = () => openPhoto(place.photos, 0);
   // A review opens to its full text when clicked.
   for (const review of card.querySelectorAll<HTMLElement>(".review"))
     review.onclick = () => review.classList.toggle("open");
@@ -402,26 +459,36 @@ function placeCard(place: google.maps.places.Place, date?: string) {
 
 // Photos open full size over the page; ← and → step through them, Escape closes.
 const lightbox = document.getElementById("lightbox")!;
-let lightboxPhotos: google.maps.places.Photo[] = [];
+let lightboxPhotos: PlaceInfo["photos"] = [];
 let lightboxIndex = 0;
-function openPhoto(photos: google.maps.places.Photo[], index: number) {
+function openPhoto(photos: PlaceInfo["photos"], index: number) {
   lightboxPhotos = photos;
   lightboxIndex = (index + photos.length) % photos.length;
   const photo = photos[lightboxIndex]!;
-  const author = photo.authorAttributions[0];
-  lightbox.innerHTML = `<img src="${esc(photo.getURI({ maxWidth: 1600 }))}" alt="" />
-    ${author ? `<a class="credit" href="${esc(author.uri ?? "#")}" target="_blank" rel="noopener">${esc(author.displayName)}</a>` : ""}`;
+  const many = photos.length > 1;
+  lightbox.innerHTML = `
+    <div class="lb-bar"><span>${many ? `${lightboxIndex + 1} of ${photos.length}` : ""}</span>
+      <button class="icon-btn lb-close" aria-label="Close">${icon("close")}</button></div>
+    ${many ? `<button class="icon-btn lb-nav" data-step="-1" aria-label="Previous photo">${icon("chevron_left")}</button>` : "<span></span>"}
+    <img src="${esc(photoUrl(photo.src, 2048, 1536))}" alt="" referrerpolicy="no-referrer" />
+    ${many ? `<button class="icon-btn lb-nav" data-step="1" aria-label="Next photo">${icon("chevron_right")}</button>` : "<span></span>"}
+    <div class="lb-foot">${photo.author ? `<a class="credit" href="${esc(photo.authorUrl ?? "#")}" target="_blank" rel="noopener">Photo: ${esc(photo.author)}</a>` : ""}</div>`;
   lightbox.hidden = false;
 }
 lightbox.onclick = (event) => {
-  if (!(event.target as HTMLElement).closest(".credit")) lightbox.hidden = true;
+  const target = event.target as HTMLElement;
+  const step = target.closest<HTMLElement>("[data-step]");
+  if (step) openPhoto(lightboxPhotos, lightboxIndex + Number(step.dataset.step));
+  else if (target === lightbox || target.closest(".lb-close") || target.classList.contains("lb-bar"))
+    lightbox.hidden = true;
 };
 
+const skeleton = `<div class="skeleton" role="status" aria-label="Loading"><i class="s-photo"></i><i class="s-title"></i><i class="s-line"></i><div class="s-tiles"><i></i><i></i></div></div>`;
 let shownPlace: string | undefined;
 function showPlace(p: Place, date?: string) {
   if (!p.description && !p.placeId) return;
   placePanel.hidden = false;
-  const shown = p.placeId ?? p.name;
+  const shown = `${p.placeId ?? p.name}@${date ?? ""}`;
   if (shownPlace === shown && placeBody.firstChild) return;
   shownPlace = shown;
   placeBody.scrollTop = 0;
@@ -429,7 +496,7 @@ function showPlace(p: Place, date?: string) {
     placeBody.innerHTML = `<div class="authored"><h2>${esc(p.name)}</h2>${p.description}</div>`;
     return;
   }
-  placeBody.innerHTML = `<div class="place-status" role="status">Loading ${esc(p.name)}…</div>`;
+  placeBody.innerHTML = skeleton;
   fetchPlace(p.placeId!).then(
     (place) => {
       if (shownPlace === shown) placeBody.replaceChildren(placeCard(place, date));
@@ -437,7 +504,7 @@ function showPlace(p: Place, date?: string) {
     (error: unknown) => {
       console.error("place", p.placeId, error);
       if (shownPlace === shown)
-        placeBody.innerHTML = `<div class="place-status" role="status">Google Maps details for ${esc(p.name)} couldn’t load.</div>`;
+        placeBody.innerHTML = `<div class="place-status" role="status">Details for ${esc(p.name)} couldn’t load. <a href="https://www.google.com/maps/place/?q=place_id:${esc(p.placeId)}" target="_blank" rel="noopener">Open in Google Maps</a></div>`;
     },
   );
 }
@@ -456,16 +523,13 @@ const fit = (ps: Place[]) => {
   map.fitBounds(b, 80);
 };
 
+const pinShape = `<svg viewBox="0 0 30 38" aria-hidden="true"><path d="M15 1.5C7.5 1.5 1.5 7.4 1.5 14.8c0 9.8 13.5 21.7 13.5 21.7s13.5-11.9 13.5-21.7C28.5 7.4 22.5 1.5 15 1.5z"/></svg>`;
 function marker(item: Item, p: Place) {
-  const s = item.suggest;
+  const [glyph, color] = kindOf(item.kind);
   const pin = document.createElement("div");
-  pin.className = "map-pin";
-  const glyph = document.createElement("span");
-  glyph.className = "map-pin-glyph";
-  glyph.setAttribute("aria-hidden", "true");
-  glyph.textContent = glyphs[item.kind] ?? "📍";
-  pin.append(glyph);
-  pin.style.setProperty("--pin-fill", s ? "#fff" : gemini);
+  pin.className = item.suggest ? "map-pin option" : "map-pin";
+  pin.style.setProperty("--k", color);
+  pin.innerHTML = `${pinShape}${icon(glyph)}`;
   const m = new AdvancedMarkerElement({
     map,
     position: p,
@@ -497,11 +561,13 @@ function marker(item: Item, p: Place) {
       selected = on;
       updateMarker();
     },
-    pick: (on: boolean) => {
-      pin.style.setProperty("--pin-fill", on ? gemini : "#fff");
-    },
+    pick: (on: boolean) => pin.classList.toggle("option", !on),
   };
 }
+
+/** The key a leg's road is kept under, as src/travel/place-info.ts makes it. */
+const legKey = (a: Place, b: Place, mode: string) =>
+  `${mode}:${a.lat.toFixed(4)},${a.lng.toFixed(4)}>${b.lat.toFixed(4)},${b.lng.toFixed(4)}`;
 
 function line(item: Item, country: string): Layer | undefined {
   const { from: a, to: b, kind } = item;
@@ -520,15 +586,13 @@ function line(item: Item, country: string): Layer | undefined {
     (polys = [new Polyline({ map, path: [a, b], geodesic, strokeOpacity: 0, icons })]);
   if (kind === "flight") {
     straight([dash("M 0,-1 0,1", 2.5, "14px", "#fff")]);
-    // ✈️ emoji at the arc's midpoint, turned to the flight's heading (the emoji itself points north-east).
+    // A plane at the arc's midpoint, turned to the flight's heading (the symbol points north).
     const mid = spherical.interpolate(a, b, 0.5);
-    // The wrapper centres the emoji on the point; only the inner span rotates, so the turn can't shift it off the arc.
+    // The wrapper centres the plane on the point; only the inner glyph rotates, so the turn can't shift it off the arc.
     const el = document.createElement("div");
     el.className = "plane";
-    const glyph = document.createElement("span");
-    glyph.textContent = "✈️";
-    glyph.style.rotate = `${spherical.computeHeading(mid, b) - 45}deg`;
-    el.append(glyph);
+    el.innerHTML = icon("flight");
+    (el.firstElementChild as HTMLElement).style.rotate = `${spherical.computeHeading(mid, b)}deg`;
     new AdvancedMarkerElement({ map, position: mid, content: el, zIndex: -1 });
   } else if (kind === "train")
     straight(
@@ -548,18 +612,19 @@ function line(item: Item, country: string): Layer | undefined {
     );
   else if (kind === "ferry") straight([dash("M 0,-1 0,1", 2.5, "12px", "#8ab4f8")], false);
   else {
-    const travelMode = kind === "walk" ? "WALKING" : "DRIVING";
-    Route.computeRoutes({ origin: a, destination: b, travelMode, fields: ["path"] })
-      .then(({ routes }) => {
-        const path = routes?.[0]?.path;
-        if (!path) throw new Error(`No route ${a.name} → ${b.name}`);
-        polys = [new Polyline({ map, path, strokeColor: color, strokeWeight: 5, strokeOpacity: 0.9 * opacity })];
-      })
-      .catch((e: unknown) => {
-        console.error(item.name, e);
-        straight([dash("M 0,-1 0,1", 2.5, "10px", color)], false);
-      })
-      .then(() => layer.dim(dimmed));
+    // The road comes with the trip; a leg without one (no road, or not fetched yet) is drawn straight.
+    const road = trip.routes?.[legKey(a, b, kind === "walk" ? "WALK" : "DRIVE")];
+    if (road)
+      polys = [
+        new Polyline({
+          map,
+          path: encoding.decodePath(road),
+          strokeColor: color,
+          strokeWeight: 5,
+          strokeOpacity: 0.9 * opacity,
+        }),
+      ];
+    else straight([dash("M 0,-1 0,1", 2.5, "10px", color)], false);
   }
   const layer = {
     dim: (on: boolean) => {
@@ -572,14 +637,14 @@ function line(item: Item, country: string): Layer | undefined {
         else
           p.setOptions({
             icons: icons.map((s) => {
-              const icon = s.icon as google.maps.Symbol;
+              const i = s.icon as google.maps.Symbol;
               return {
                 ...s,
                 icon: {
-                  ...icon,
+                  ...i,
                   scale: selected ? 4 : 2.5,
-                  strokeOpacity: icon.strokeWeight === 0 ? 0 : opacity * f,
-                  fillOpacity: icon.fillOpacity ? opacity * f : 0,
+                  strokeOpacity: i.strokeWeight === 0 ? 0 : opacity * f,
+                  fillOpacity: i.fillOpacity ? opacity * f : 0,
                 },
               };
             }),
@@ -614,11 +679,14 @@ function itemRow(item: Item, country: string) {
   const ps = placesOf(item);
   const single = item.places?.length === 1 ? item.places[0] : !moving.has(item.kind) ? ps[0] : undefined;
   const detail = esc([item.time, item.detail, item.why].filter(Boolean).join(" · "));
+  const [glyph, color] = kindOf(item.kind);
+  row.style.setProperty("--k", color);
   row.innerHTML = `
-    <span class="icon">${glyphs[item.kind] ?? "📍"}</span>
+    <span class="icon">${icon(glyph)}</span>
     <span class="body">
-      <span class="line1"><span class="name">${esc(item.name)}</span>${item.price ? `<span class="price">${esc(item.price)}</span>` : ""}</span>
+      <span class="line1"><span class="name" title="${esc(item.name)}">${esc(item.name)}</span>${item.price ? `<span class="price">${esc(item.price)}</span>` : ""}</span>
       ${detail ? `<span class="detail" title="${detail}">${detail}</span>` : ""}
+      ${item.booking === "to book" ? `<span class="booking to-book">To book</span>` : ""}
     </span>`;
   if (item.suggest) {
     const pick = document.createElement("button");
@@ -647,6 +715,7 @@ const dayLists: {
   day: Day;
   plan: HTMLElement;
   options: HTMLElement;
+  head: HTMLElement;
   setExpanded: (expanded: boolean) => void;
 }[] = [];
 for (const [index, day] of trip.days.entries()) {
@@ -655,36 +724,37 @@ for (const [index, day] of trip.days.entries()) {
   const head = document.createElement("button");
   head.type = "button";
   head.className = "day-head";
-  const date = day.date ? fmt(day.date, { weekday: "short", day: "numeric", month: "short" }) : "";
-  const when = [date, day.title].filter(Boolean).join(" · ");
+  const date = day.date ? fmt(day.date, { weekday: "short", day: "numeric", month: "short" }) : `Day ${index + 1}`;
   const locations = day.locations?.length
     ? day.locations
     : day.place.split("→").map((name) => ({ name: name.trim(), country: day.country }));
   const pills = locations
     .map(
       ({ name, country }, position) => `<span class="day-location">
-    ${position ? '<span class="day-route-arrow" aria-hidden="true">→</span>' : ""}
+    ${position ? icon("chevron_right", "day-route-arrow") : ""}
     <span class="day-where" style="--c:${colorOf(country)}"><span>${flag(country)}</span><span>${esc(name)}</span></span>
   </span>`,
     )
     .join("");
-  head.innerHTML = `<span class="day-when">${esc(when)}</span><span class="day-locations">${pills}</span>`;
+  head.innerHTML = `<span class="day-title">
+      <span class="day-when">${esc(date)}</span>${day.date === localToday ? '<span class="day-today">Today</span>' : ""}
+      <span class="day-locations">${pills}</span>
+      ${day.title ? `<span class="day-sub">${esc(day.title)}</span>` : ""}
+    </span>${icon("expand_more", "day-chevron")}`;
   const content = document.createElement("div");
+  content.className = "day-content";
   content.id = `day-content-${index + 1}`;
   head.setAttribute("aria-controls", content.id);
   const setExpanded = (expanded: boolean) => {
     content.hidden = !expanded;
     head.setAttribute("aria-expanded", String(expanded));
+    if (expanded) for (const place of day.items.flatMap(placesOf)) preloadPlace(place);
   };
   setExpanded(false);
   head.onclick = () => {
     const expanded = content.hidden === true;
     setExpanded(expanded);
-    if (expanded) {
-      const places = day.items.flatMap(placesOf);
-      fit(places);
-      for (const place of places) preloadPlace(place);
-    }
+    if (expanded) fit(day.items.flatMap(placesOf));
   };
   const plan = document.createElement("div");
   plan.className = "items";
@@ -694,12 +764,15 @@ for (const [index, day] of trip.days.entries()) {
   section.append(head, content);
   timeline.append(section);
   for (const item of day.items) itemRow(item, day.country);
-  dayLists.push({ day, plan, options, setExpanded });
+  dayLists.push({ day, plan, options, head, setExpanded });
 }
 
-// Material Symbols "add" and "check" (the pick button is the one non-emoji icon).
-const addIcon = `<svg viewBox="0 0 24 24" width="20" height="20"><path d="M11 13H5v-2h6V5h2v6h6v2h-6v6h-2z"/></svg>`;
-const checkIcon = `<svg viewBox="0 0 24 24" width="20" height="20"><path d="m9.55 18-5.7-5.7 1.43-1.43 4.27 4.28 9.18-9.18 1.42 1.43z"/></svg>`;
+const optionsHead = () => {
+  const head = document.createElement("div");
+  head.className = "options-head";
+  head.innerHTML = `${icon("auto_awesome")}<span>Ideas for this day</span>`;
+  return head;
+};
 
 /**
  * A day's plan in order: morning legs first, evening legs last, and everything else, picked
@@ -774,7 +847,7 @@ function refresh() {
           group = document.createElement("section");
           const heading = document.createElement("h3");
           heading.className = "choice-heading";
-          heading.textContent = `Pick one: ${item.choice}`;
+          heading.textContent = `Pick one · ${item.choice}`;
           group.append(heading);
           options.append(group);
           groups.set(item.choice, group);
@@ -784,17 +857,21 @@ function refresh() {
       if (inPlan) inPlanItems.push(item);
       else destination.append(row);
       row.classList.toggle("passed", passed);
+      row.classList.toggle("picked", inPlan);
       const pick = row.querySelector<HTMLButtonElement>(".pick");
       if (pick) {
-        pick.innerHTML = inPlan ? checkIcon : addIcon;
+        pick.innerHTML = icon(inPlan ? "check" : "add");
         pick.classList.toggle("on", inPlan);
         pick.title = inPlan ? "Remove from plan" : "Add to plan";
+        pick.setAttribute("aria-label", `${pick.title}: ${item.name}`);
+        pick.setAttribute("aria-pressed", String(inPlan));
       }
       for (const l of layers.get(item)!) {
         l.dim(passed);
         if (item.suggest) l.pick?.(inPlan);
       }
     }
+    if (options.childElementCount) options.prepend(optionsHead());
     plan.append(...orderPlan(inPlanItems).map((item) => rows.get(item)!));
   }
 }
@@ -805,6 +882,14 @@ if (api) {
   new EventSource(`${api}/events`).onmessage = (event) =>
     showPicks((JSON.parse(event.data as string) as { picked: string[] }).picked);
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && reloadPicks());
+}
+
+// During the trip, today's day opens on load.
+const today = dayLists.find((list) => list.day.date === localToday);
+if (today) {
+  today.setExpanded(true);
+  today.head.scrollIntoView({ block: "start" });
+  fit(today.day.items.flatMap(placesOf));
 }
 
 // ?place=<placeId> opens that place's card on load.

@@ -14,11 +14,13 @@ export async function bundleViewer(dir: string, define: Record<string, string> =
 }
 
 type PageOptions = {
-  trip: { title: string };
+  trip: { title: string; [field: string]: unknown };
   /** Browser Maps key. */
   key: string;
   /** The trip's API path on the site; picks are then shared, not kept in the browser. */
   api?: string;
+  /** Where the site serves place cards (`<places>/<placeId>`); a built file carries them in the trip. */
+  places?: string;
   /** The viewer inline (a file that opens from disk) or by URL (the site). */
   script: { inline: string } | { src: string };
   title?: string;
@@ -28,11 +30,15 @@ type PageOptions = {
  * The map page: the template's index.html with the trip, the key and the viewer filled in. Folders
  * from before the trip was in the page have no trip element; their map.ts imports trip.json.
  */
-export function page(html: string, { trip, key, api, script, title }: PageOptions) {
+export function page(html: string, { trip, key, api, places, script, title }: PageOptions) {
   if (!html.includes(moduleTag)) throw new Error(`index.html must load the map with ${moduleTag}`);
   // "<" escaped, so nothing in the trip can end the script element.
   const json = JSON.stringify(trip).replaceAll("<", "\\u003c");
-  const attrs = [`data-key="${Bun.escapeHTML(key)}"`, api ? `data-api="${Bun.escapeHTML(api)}"` : ""].filter(Boolean);
+  const attrs = [
+    `data-key="${Bun.escapeHTML(key)}"`,
+    api ? `data-api="${Bun.escapeHTML(api)}"` : "",
+    places ? `data-places="${Bun.escapeHTML(places)}"` : "",
+  ].filter(Boolean);
   const viewer =
     "inline" in script
       ? `<script type="module">\n${script.inline.replaceAll("</script", "<\\/script")}\n</script>`

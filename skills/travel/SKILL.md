@@ -17,7 +17,7 @@ Resolve this skill's real directory through symlinks. The repository root is two
    Then read the shortlist's beds, room types and pool (private or shared) with `hotels details --url <row url>` before recommending anything.
 4. **Around the hotel:** `places nearby --lat … --lng … --types cafe,restaurant` (or `market`, `tourist_attraction`, `hiking_area`, `beach`) ranks places by popularity with distance in km.
 5. **Map:** deliver the map on travel.aza.network (behind the aza sign-in):
-   `map init <folder>`, write `<folder>/trip.json`, then `map publish <folder>` puts it at `https://travel.aza.network/<slug>` and returns the link. Publishing again updates it in place and keeps everyone's picks. `map build <folder> --title "…"` still writes `<folder>/map.html`, one file that opens from disk, when a file is wanted. The left panel is the whole trip as a day-by-day timeline (countries, places, flights, stays, activities), and the right panel holds only the place card. Keep the template's Google Maps styling.
+   `map init <folder>`, write `<folder>/trip.json`, then `map publish <folder>` puts it at `https://travel.aza.network/<slug>` and returns the link. Publishing again updates it in place and keeps everyone's picks. `map build <folder> --title "…"` still writes `<folder>/map.html`, one file that opens from disk, when a file is wanted. The left panel is the whole trip as a day-by-day timeline (countries, places, flights, stays, activities), and the right panel holds only the place card. Place cards and roads are fetched once and kept, so viewers never call Google's paid APIs. Keep the template's Google Maps styling.
 
 ## Planning around an existing itinerary
 

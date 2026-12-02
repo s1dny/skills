@@ -22,11 +22,11 @@ The CLI signs in as Authelia's `claude` account with HTTP Basic auth; the passwo
 
 ## Layout
 
-The template is styled like a built-in Google Maps panel: Google Sans / Google Sans Text, #1f1f1f text, #e8eaed dividers, 8px chips and Google's elevation shadow.
+The template is styled as a Google Maps product: Google Sans / Google Sans Text, Material 3 colour roles and motion, Material Symbols (only the glyphs it uses, subset by name in `index.html`) and Google's elevation shadows. On a phone the map sits on top, the trip below it, and place cards open as a sheet.
 
-- **Left: the trip timeline.** One sticky header per day shows the date and a single row of location pills. Each pill has a name and flag, with arrows between consecutive locations. Days start collapsed. Click a header to expand it and fit the map to that day, then click again to collapse it. Clicking a map pin expands the corresponding day and highlights its step. Clicking a step fits the map to it and opens its place card.
-- **Centre: the map.** Each country gets the next colour: cyan, orange, indigo, pink, teal, amber, brown, slate. Gemini blue is reserved for AI suggestions. Pins show an emoji inside a coloured circle with a white rim and short point. Unpicked options use white pins. Fixed and picked items use blue pins. Selected pins enlarge. Flights are white dashed great-circle arcs with a plane. Trains are dotted lines, ferries are light-blue dashes, and drives and walks follow real Routes API paths.
-- **Right: the place card only**, a third of the window wide. It's our own card, built from the place's data (Places API, through the Maps JavaScript `Place` class), not Google's widget: up to three photos (click for full size), name, type and area, tiles for the hours on that step's trip date and the rating, Directions / Website / Call / Google Maps, other days' hours and the address folded away, then reviews (click one for its full text). It opens when you click a pin or a step, and closes with ✕ or Escape. Opening a day fetches its places in parallel; the page keeps them while it's open. Trip information never goes here.
+- **Left: the trip.** A header with the title, subtitle, dates and day count (on the site, ← goes back to every trip). Then one sticky header per day: the date (with a Today badge during the trip, when that day also opens on load), location pills with flags and a chevron. Days start collapsed. Click a header to expand it and fit the map to that day, then click again to collapse it. A day's plan hangs on a rail, each step with its kind's Material Symbol in a Google Maps category colour; "to book" steps carry a tag. Its options sit below under Gemini's "Ideas for this day", grouped "Pick one · <choice>". Clicking a map pin expands the day and highlights its step. Clicking a step fits the map to it and opens its place card.
+- **Centre: the map.** Each country gets the next colour for its lines and pills: cyan, orange, indigo, pink, teal, amber, brown, slate. Pins are Google-style teardrops in the step's category colour with a white glyph; unpicked options are white with a coloured glyph. Selected pins enlarge. Flights are white dashed great-circle arcs with a plane. Trains are dotted lines, ferries are light-blue dashes, and drives and walks follow real roads (kept routes, below).
+- **Right: the place card only.** It's our own card, not Google's widget: photos (click one, or "N photos", for full size with ← / →), name, category and price, Google's one-line summary, tiles for the hours on that step's trip date and the rating, Directions / Website / Call / Google Maps, the address, every day's hours, website and phone, then reviews with avatars (click one for its full text). It shows a shimmer while loading, opens when you click a pin or a step, and closes with ✕ or Escape. Opening a day fetches its places in parallel. Trip information never goes here.
 - **Keyboard**, not shown on the page: ↑/↓ move through the open days' headers and steps and show each on the map, Home/End jump to the ends, → opens a day, ← closes it, Space adds or removes an option, Enter opens a step, Escape closes the photo or the place card; ←/→ step through photos. Google's own "Keyboard shortcuts" button is hidden; the map's own shortcuts still work.
 
 ## Plan vs AI options
@@ -75,9 +75,19 @@ All icons are emoji, including kind glyphs and the plane on flight arcs. The exc
 
 Report fetch dates, stay dates and inclusions for prices alongside the delivered file, not on the map.
 
+## Place cards and roads
+
+A map asks Google for the map tiles and nothing else. A place card's data (`src/travel/place-info.ts`) comes from Google Maps' own web data: the place page names the preview request the Maps app makes, which answers without a key or a charge. It is undocumented; when it fails or changes shape, the Places API answers instead (the log says which, and each card records its `source`). Roads for drive and walk legs come from the Routes API once and never again. Both are kept on disk: places for a week (hours and reviews change), roads for good.
+
+- The site keeps them under its state folder (`cache/`), fetches a trip's roads and places when it is published, puts the roads in the page and serves cards at `/api/places/<placeId>`.
+- `map build` keeps them in `~/.cache/travel` and writes every road and card into the file.
+- `places details <placeId> [--source maps|api]` prints one card's data.
+
+Photos are Google's own image URLs, sized by suffix; the page loads them with no referrer, which Google requires for them.
+
 ## Google Cloud
 
 Project `trip-maps-512505` (account plarza@plarza.com; manage with `gcloud services api-keys`). An AUD 1 budget alert is set.
 
 - `trip-maps-local`, in the repository .env, for the CLI and built files. On 23 October 2026 the user approved removing its website restrictions so that files opened from disk work. It is restricted to `maps-backend` (Maps JavaScript), `places`, `routes` and `placewidgets` (Google's old place card widget; no longer used). The key is visible in the built HTML, so don't commit or publish built maps.
-- `travel-site`, for travel.aza.network only (the homelab's `travel_env` secret on azalab-1): restricted to `https://travel.aza.network/*` and to `maps-backend`, `places` and `routes`.
+- `travel-site`, for travel.aza.network only (`GOOGLE_MAPS_BROWSER_KEY` in the homelab's `travel_env` secret on azalab-1): restricted to `https://travel.aza.network/*` and to `maps-backend`, `places` and `routes`. The site's server uses `trip-maps-local` (`GOOGLE_MAPS_API_KEY` in the same secret) for roads and the Places API fallback.

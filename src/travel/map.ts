@@ -3,6 +3,11 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { key } from "./google.ts";
 import { bundleViewer, page, template } from "./page.ts";
+import { Store } from "./place-info.ts";
+
+/** Places and routes fetched for built maps, kept between builds. */
+const store = () =>
+  new Store(join(process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? ".", ".cache"), "travel"), key);
 
 export const site = process.env.TRAVEL_SITE ?? "https://travel.aza.network";
 
@@ -24,7 +29,10 @@ async function init(folder: string) {
   return { path: target, edit: join(target, "trip.json"), next: `bun run travel map build ${target}` };
 }
 
-/** Bundles map.ts, trip.json and the browser Maps key into one HTML file that opens straight from disk. */
+/**
+ * Bundles map.ts, trip.json, its places' cards, its roads and the browser Maps key into one HTML
+ * file that opens straight from disk and asks Google for nothing but the map.
+ */
 async function build(folder: string, args: string[]) {
   const { values } = parseArgs({ args, options: { title: { type: "string" }, out: { type: "string" } }, strict: true });
   if (!key) throw new Error("GOOGLE_MAPS_API_KEY is not set (repository .env)");
@@ -33,16 +41,18 @@ async function build(folder: string, args: string[]) {
   // Folders from before the viewer loaded Maps itself import @googlemaps/js-api-loader.
   if (pkg.dependencies && !(await Bun.file(join(dir, "node_modules/.bin")).exists())) await sh(["bun", "install"], dir);
   const trip = await Bun.file(join(dir, "trip.json")).json();
+  const kept = store();
+  const [routes, placeData] = await Promise.all([kept.routes(trip), kept.places(trip)]);
   const js = await bundleViewer(dir, { "process.env.GOOGLE_MAPS_API_KEY": JSON.stringify(key) });
   const html = page(await Bun.file(join(dir, "index.html")).text(), {
-    trip,
+    trip: { ...trip, routes, placeData },
     key,
     script: { inline: js },
     title: values.title,
   });
   const out = resolve(values.out ?? join(dir, "map.html"));
   await Bun.write(out, html);
-  return { out, bytes: html.length };
+  return { out, bytes: html.length, places: Object.keys(placeData).length, routes: Object.keys(routes).length };
 }
 
 export const slugOf = (title: string) =>

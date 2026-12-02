@@ -61,21 +61,31 @@ afterAll(async () => {
   await rm(state, { recursive: true, force: true });
 });
 
+// Opening a map asks Google for the map and nothing else: places and roads come with the trip.
+const paidCalls: string[] = [];
 async function open(path: string) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (/places\.googleapis|routes\.googleapis|PlaceService|DirectionsService/.test(request.url()))
+      paidCalls.push(request.url());
+  });
   await page.goto(path.startsWith("file:") ? path : `${site}${path}`);
   await page.waitForSelector(".day-head");
   expect(errors).toEqual([]);
   return page;
 }
 
-/** Opens the second day (Phuket) from the keyboard: ↓ to its header, → to open it. */
+/**
+ * Opens the second day (Phuket) from the keyboard: ↓ to its header, → to open it. On the day
+ * itself it is already open (today's day opens on load).
+ */
 async function openSecondDay(page: Page) {
   await page.locator(".day-head").first().focus();
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowRight");
+  if ((await page.locator(".day-head").nth(1).getAttribute("aria-expanded")) !== "true")
+    await page.keyboard.press("ArrowRight");
   await page.waitForSelector(".item:has-text('Promthep Cape')");
 }
 
@@ -90,6 +100,8 @@ describe("travel site", () => {
     const index = await (await fetch(`${site}/`, { headers: { "remote-name": "Aiden" } })).text();
     expect(index).toContain('href="/phuket-langkawi"');
     expect(index).toContain("Aiden");
+    // The trip's page carries its drive's road, fetched once by the server.
+    expect(await (await fetch(`${site}/phuket-langkawi`)).text()).toMatch(/"routes":\{"DRIVE:[^"]+":"[^"]+"/);
   });
 
   test("publishing again keeps picks with their items when items move", async () => {
@@ -160,8 +172,14 @@ describe("travel site", () => {
     const card = page.locator("#place .place-card");
     await card.waitFor({ timeout: 20_000 });
     expect(await card.locator("h2").textContent()).toContain("Promthep");
-    expect(await card.locator(".place-fact small").first().textContent()).toBe("Wed, 2 Dec");
+    expect(await card.locator(".place-fact small").first().textContent()).toContain("Wed, 2 Dec");
     expect(await card.locator(".place-photo").count()).toBeGreaterThan(0);
+    // The photos load: Google serves them because the page sends no referrer for them.
+    await page.waitForFunction(
+      () => [...document.querySelectorAll<HTMLImageElement>(".place-photo img")].every((i) => i.naturalWidth > 0),
+      null,
+      { timeout: 20_000 },
+    );
     expect(await card.locator("a.chip", { hasText: "Directions" }).getAttribute("href")).toContain(
       "destination_place_id=",
     );
@@ -179,19 +197,54 @@ describe("travel site", () => {
     await page.keyboard.press("Escape");
     expect(await page.locator("#place").isHidden()).toBe(true);
     await page.close();
+    expect(paidCalls).toEqual([]);
+  });
+
+  test("the site keeps each place after its first fetch and serves it from then on", async () => {
+    const trip = await Bun.file(join(folder, "trip.json")).json();
+    const id = trip.days[1].items.find((item: { name: string }) => item.name === "Promthep Cape").places[0].placeId;
+    const first = await (await fetch(`${site}/api/places/${id}`)).json();
+    expect(first).toMatchObject({ id, name: expect.stringContaining("Promthep"), source: "maps" });
+    expect(first.photos.length).toBeGreaterThan(0);
+    expect(first.hours).toHaveLength(7);
+    const again = await (await fetch(`${site}/api/places/${id}`)).json();
+    expect(again.fetched).toBe(first.fetched);
+    expect((await fetch(`${site}/api/places/not%20an%20id`)).status).toBe(400);
+  });
+
+  test("a place's details come from Google Maps' web data, and the Places API answers the same", async () => {
+    const id = "ChIJgcxFcQWZ4jARLsIR9Qia9H0"; // Wat Pho, Bangkok
+    const [maps, api] = await Promise.all([
+      run("places", "details", id, "--source", "maps"),
+      run("places", "details", id, "--source", "api"),
+    ]);
+    for (const place of [maps, api]) {
+      expect(place.name).toContain("Wat Phra Chetuphon");
+      expect(place.rating).toBeGreaterThan(4);
+      expect(place.hours).toHaveLength(7);
+      expect(place.photos.length).toBeGreaterThan(0);
+      expect(place.reviews.length).toBeGreaterThan(0);
+    }
+    expect([maps.source, api.source]).toEqual(["maps", "places-api"]);
   });
 
   test("map build still makes one file that opens from disk, with picks kept in the browser", async () => {
-    const { out } = await run("map", "build", folder);
-    const html = await Bun.file(out).text();
+    const built = await run("map", "build", folder);
+    expect(built.places).toBe(10); // every place on the sample trip
+    const html = await Bun.file(built.out).text();
     expect(html).toContain('<script id="trip-data" type="application/json" data-key=');
     expect(html).not.toContain("data-api=");
-    const page = await open(pathToFileURL(out).href);
+    expect(html).toMatch(/"routes":\{"DRIVE:[^"]+":"[^"]+"/);
+    const page = await open(pathToFileURL(built.out).href);
     await openSecondDay(page);
+    // The card comes from the file itself.
+    await page.locator(".item:has-text('Promthep Cape')").click();
+    await page.locator("#place .place-card h2").waitFor();
     await page.locator(".item:has-text('Old Phuket Town') .pick").click();
     await page.reload();
     await openSecondDay(page);
     await page.waitForSelector(".item:has-text('Old Phuket Town') .pick.on");
     await page.close();
+    expect(paidCalls).toEqual([]);
   });
 });

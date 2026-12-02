@@ -1,7 +1,9 @@
 import { parseArgs } from "node:util";
 import { km, places } from "./google.ts";
+import { fromMaps, fromPlacesApi, placeInfo } from "./place-info.ts";
 
 export const help = `  bun run travel places search --query "Phuket International Airport"     # Google place id, lat/lng, types, rating
+  bun run travel places details <placeId> [--source maps|api]   # a place card's data: photos, rating, reviews, hours (Google Maps' web data, else the Places API)
   bun run travel places nearby --lat 7.8269 --lng 98.2992 [--radius 1500] [--types cafe,restaurant] [--rank popularity|distance] [--limit 20]`;
 
 export const FIELDS = [
@@ -35,6 +37,18 @@ export function shape(p: any, from?: { lat: number; lng: number }) {
 }
 
 export async function main([command, ...args]: string[]) {
+  if (command === "details") {
+    const { values, positionals } = parseArgs({
+      args,
+      options: { source: { type: "string" } },
+      allowPositionals: true,
+    });
+    const [id] = positionals;
+    if (!id) throw new Error(help);
+    if (values.source === "maps") return fromMaps(id);
+    if (values.source === "api") return fromPlacesApi(id);
+    return placeInfo(id);
+  }
   if (command === "search") {
     const { values } = parseArgs({
       args,
