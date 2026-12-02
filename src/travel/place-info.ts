@@ -250,16 +250,22 @@ export async function fromPlacesApi(id: string, key = process.env.GOOGLE_MAPS_AP
   };
 }
 
-/** Google Maps' web data, or the Places API when that fails. */
+/**
+ * Google Maps' web data, or the Places API when that fails twice. Google now and then answers one
+ * request with something else (a garbled body), and the next with the place.
+ */
 export async function placeInfo(id: string, key?: string): Promise<PlaceInfo> {
-  try {
-    return await fromMaps(id);
-  } catch (error) {
-    console.error(
-      `place ${id}: Google Maps web data failed (${error instanceof Error ? error.message : error}); using the Places API`,
-    );
-    return fromPlacesApi(id, key);
-  }
+  let error: unknown;
+  for (let attempt = 0; attempt < 2; attempt++)
+    try {
+      return await fromMaps(id);
+    } catch (e) {
+      error = e;
+    }
+  console.error(
+    `place ${id}: Google Maps web data failed (${error instanceof Error ? error.message : error}); using the Places API`,
+  );
+  return fromPlacesApi(id, key);
 }
 
 /* ---------- Routes ---------- */

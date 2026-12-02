@@ -176,7 +176,7 @@ describe("travel site", () => {
     expect(await card.locator(".place-photo").count()).toBeGreaterThan(0);
     // The photos load: Google serves them because the page sends no referrer for them.
     await page.waitForFunction(
-      () => [...document.querySelectorAll<HTMLImageElement>(".place-photo img")].every((i) => i.naturalWidth > 0),
+      "[...document.querySelectorAll('.place-photo img')].every((img) => img.naturalWidth > 0)",
       null,
       { timeout: 20_000 },
     );
@@ -203,11 +203,12 @@ describe("travel site", () => {
   test("the site keeps each place after its first fetch and serves it from then on", async () => {
     const trip = await Bun.file(join(folder, "trip.json")).json();
     const id = trip.days[1].items.find((item: { name: string }) => item.name === "Promthep Cape").places[0].placeId;
-    const first = await (await fetch(`${site}/api/places/${id}`)).json();
+    type Kept = { id: string; photos: unknown[]; hours: string[]; fetched: string };
+    const first = (await (await fetch(`${site}/api/places/${id}`)).json()) as Kept;
     expect(first).toMatchObject({ id, name: expect.stringContaining("Promthep"), source: "maps" });
     expect(first.photos.length).toBeGreaterThan(0);
     expect(first.hours).toHaveLength(7);
-    const again = await (await fetch(`${site}/api/places/${id}`)).json();
+    const again = (await (await fetch(`${site}/api/places/${id}`)).json()) as Kept;
     expect(again.fetched).toBe(first.fetched);
     expect((await fetch(`${site}/api/places/not%20an%20id`)).status).toBe(400);
   });
